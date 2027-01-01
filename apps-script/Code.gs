@@ -18,7 +18,8 @@ var DATE_COLS = { date: 1, at: 1 };
 var NUM_COLS = { amount: 1, target: 1, budget: 1, order: 1 };
 var WAIT = 'รอตรวจ';
 var TZ = 'Asia/Bangkok';
-var PARSER = '2'; // เพิ่มเลขเมื่อปรับตัวอ่านสลิป แล้วสลิปที่รอตรวจจะถูกอ่านใหม่เอง
+var START = '2027-01-01'; // ไม่เก็บสลิปก่อนวันนี้ (1 ม.ค. 2570)
+var PARSER = '3'; // เพิ่มเลขเมื่อปรับตัวอ่านสลิป แล้วสลิปที่รอตรวจจะถูกอ่านใหม่เอง
 
 /* ---------- ตั้งค่าครั้งแรก ---------- */
 
@@ -176,6 +177,7 @@ function addSlip_(text) {
   text = text.trim();
   if (!text) return { ok: true, result: 'empty' };
   var s = parseSlip(text, new Date());
+  if (s.date && s.date < START) return { ok: true, result: 'too_old' };
   var hash = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text.replace(/\s+/g, ''), Utilities.Charset.UTF_8)
     .map(function (b) { return ((b + 256) % 256).toString(16).replace(/^(.)$/, '0$1'); }).join('').slice(0, 24);
   s.id = 's-' + hash;
@@ -200,6 +202,7 @@ function reread_() {
     if (!r.id || r.status !== WAIT || !r.text) return;
     var s = parseSlip(r.text, new Date());
     classify_(s);
+    if (s.date && s.date < START) s.status = 'ข้าม';
     put_('slip', s, byId_(r.id));
   });
 }

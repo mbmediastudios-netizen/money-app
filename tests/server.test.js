@@ -66,7 +66,7 @@ test('สลิปซ้ำไม่เข้าซ้ำ แยกรับ จ
   assert.equal(slip(A), 'duplicate');
   assert.equal(slip(A + '\nข้อความเกิน'), 'duplicate');
   assert.equal(slip(B), 'added');
-  assert.equal(slip(C.replace('MRS. TEST SHOP', 'MR. SOMCHAI JAIDEE')), 'added');
+  assert.equal(slip(C.replace('MRS. TEST SHOP', 'MR. SOMCHAI JAIDEE').replace('31 Dec 2026', '2 Jan 2027')), 'added');
   const q = s.post({ key, action: 'sync' }).state.slips;
   assert.deepEqual(q.map(x => x.type), ['จ่าย', 'รับ', 'ย้ายเงิน']);
   assert.equal(q[0].cat, 'อาหาร');
@@ -125,4 +125,14 @@ test('ใส่ชื่อบัญชีทีหลัง สลิปที�
   s.post({ key, action: 'slip', text: B });
   assert.equal(s.post({ key, action: 'sync' }).state.slips[0].type, 'จ่าย');
   assert.equal(s.post({ key, action: 'sync', ops: [{ op: 'me', names: ['สมชาย ใจดี'] }] }).state.slips[0].type, 'รับ');
+});
+
+test('ไม่เก็บสลิปก่อนปี 2570 และข้ามใบเก่าที่ค้างอยู่', () => {
+  const s = makeServer(), key = s.key();
+  assert.equal(s.post({ key, action: 'slip', text: C }).result, 'too_old');
+  assert.equal(s.post({ key, action: 'slip', text: A }).result, 'added');
+  const g = s.sheets['สลิปรอตรวจ'].g, old = g[1].slice(); old[0] = 's-old'; old[8] = 'x'; old[9] = C; g.push(old);
+  s.props.PARSER = '2';
+  assert.equal(s.post({ key, action: 'sync' }).state.slips.length, 1);
+  assert.equal(g[2][10], 'ข้าม');
 });
