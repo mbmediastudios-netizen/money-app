@@ -12,7 +12,7 @@ const blank = () => ({ tx: [], slips: [], goals: [], me: [], cats: Object.entrie
 
 let S = get('cache', null) || blank();
 let queue = get('queue', []);
-let sync = { busy: false, error: '', again: false };
+let sync = { busy: false, error: '', again: false, run: 0, at: 0, start: 0 };
 let V = { page: 'home', month: '', q: '', f: 'ทั้งหมด' };
 let locked = !!get('pin', null), hiddenAt = 0;
 
@@ -34,7 +34,7 @@ const prevMonth = m => { const d = new Date(+m.slice(0, 4), +m.slice(5) - 2, 1);
 const shortDate = s => s ? `${+s.slice(8, 10)} ${M[+s.slice(5, 7) - 1]}` : 'ไม่มีวันที่';
 const dayName = s => s ? `${WD[new Date(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)).getDay()]} ${shortDate(s)} ${+s.slice(0, 4) + 543}` : 'ไม่มีวันที่';
 const svg = (d, s = 24, w = 1.8) => `<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
-const I = { back: 'M15 5l-7 7 7 7', next: 'M9 6l6 6-6 6', down: 'M6 9l6 6 6-6', home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', list: 'M5 6h14M5 12h14M5 18h9', plus: 'M12 5v14M5 12h14', flag: 'M5 21V4M5 5h13l-3 4 3 4H5', chart: 'M6 20v-7M12 20V5M18 20v-10', slip: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M18 7a2 2 0 11-4 0 2 2 0 014 0zM10 17a2 2 0 11-4 0 2 2 0 014 0z' };
+const I = { sync: 'M20 11a8 8 0 00-14.3-4L3 10M3 4v6h6M4 13a8 8 0 0014.3 4l2.7-3M21 20v-6h-6', back: 'M15 5l-7 7 7 7', next: 'M9 6l6 6-6 6', down: 'M6 9l6 6 6-6', home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', list: 'M5 6h14M5 12h14M5 18h9', plus: 'M12 5v14M5 12h14', flag: 'M5 21V4M5 5h13l-3 4 3 4H5', chart: 'M6 20v-7M12 20V5M18 20v-10', slip: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M18 7a2 2 0 11-4 0 2 2 0 014 0zM10 17a2 2 0 11-4 0 2 2 0 014 0z' };
 
 /* ---------- ข้อมูลและการซิงก์ ---------- */
 function apply(s, o) {
@@ -65,26 +65,45 @@ async function call(url, body) {
 }
 const ERR = { bad_key: 'รหัสเชื่อมต่อไม่ถูกต้อง', busy: 'ชีตกำลังถูกใช้งาน ลองใหม่อีกครั้ง', not_app: 'ลิงก์ตัวกลางยังเปิดไม่ถูกแบบ ตอน Deploy ต้องเลือก Who has access เป็น Anyone', offline: 'ต่อเน็ตไม่ได้ รายการรอส่งอยู่ในเครื่อง' };
 const errText = r => ERR[r.error] || r.message || 'เชื่อมต่อไม่สำเร็จ ลองใหม่อีกครั้ง';
+const LIVE = ['home', 'slips', 'list', 'savings', 'summary', 'settings'];
+// ไม่วาดทับหน้าที่กำลังพิมพ์อยู่
+const canDraw = () => !locked && LIVE.includes(V.page) && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName);
+const spin = () => $('#sync')?.classList.toggle('spin', sync.busy);
 async function pull() {
   const url = get('url', ''), key = get('key', '');
   if (!url || !key) return;
   if (sync.busy) { sync.again = true; return; }
-  sync.busy = true; sync.again = false;
-  const ops = queue.slice(0, 40);
+  const run = ++sync.run, ops = queue.slice(0, 40), before = JSON.stringify(S) + sync.error + queue.length;
+  sync.busy = true; sync.again = false; sync.start = Date.now(); spin();
   let r;
   try { r = await call(url, { key, action: 'sync', ops }); } catch { r = { ok: false, error: 'offline' }; }
-  sync.busy = false;
+  if (run !== sync.run) return; // มีรอบใหม่กว่าทำงานแทนแล้ว
+  sync.busy = false; sync.at = Date.now();
   if (get('url', '') !== url || get('key', '') !== key) return;
   if (r.ok) {
     queue = queue.slice(ops.length);
     S = r.state;
     queue.forEach(o => apply(S, o));
     set('queue', queue); set('cache', S); sync.error = '';
-    if (queue.length || sync.again) pull();
   } else sync.error = errText(r);
-  // ไม่วาดทับหน้าที่กำลังพิมพ์อยู่
-  if (!locked && ['home', 'slips', 'list', 'savings', 'summary', 'settings'].includes(V.page) && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) render();
+  if (canDraw() && JSON.stringify(S) + sync.error + queue.length !== before) render();
+  spin();
+  if (r.ok && (queue.length || sync.again)) pull();
 }
+/* อัปเดตเองระหว่างเปิดแอป: ถี่ช่วง 3 นาทีแรกเพราะสลิปทยอยเข้าตอนชาร์จ */
+let openedAt = Date.now();
+function wake() {
+  if (document.hidden || locked) return;
+  openedAt = Date.now();
+  // iPhone พักแอปไว้กลางคัน คำขอเดิมอาจค้าง ให้เริ่มใหม่
+  if (sync.busy && Date.now() - sync.start > 4000) { sync.run++; sync.busy = false; }
+  if (!sync.busy && Date.now() - sync.at > 1500) pull();
+}
+setInterval(() => {
+  if (document.hidden || locked || sync.busy || !canDraw()) return;
+  const gap = Date.now() - openedAt < 180000 ? 6000 : 30000;
+  if (Date.now() - sync.at > gap) pull();
+}, 2000);
 
 /* ---------- คำนวณ ---------- */
 const inMonth = m => S.tx.filter(t => t.date.startsWith(m));
@@ -119,7 +138,7 @@ const PAGES = {
   home() {
     const t = totals(V.month), base = Math.max(t.inn, t.out + Math.max(t.save, 0)), rows = inMonth(V.month).sort(newest).slice(0, 5);
     const seg = (v, c) => v > 0 ? `<i style="flex:${v} 1 0;background:var(--${c})"></i>` : '';
-    return tabPage(`<div class="row between">${monthPick()}<button class="icon" style="margin-right:-10px" data-go="settings" aria-label="ตั้งค่า">${svg(I.gear)}</button></div>
+    return tabPage(`<div class="row between">${monthPick()}<span class="grow"></span>${get('url', '') ? `<button class="icon ${sync.busy ? 'spin' : ''}" id="sync" data-act="refresh" aria-label="อัปเดตข้อมูล">${svg(I.sync)}</button>` : ''}<button class="icon" style="margin-right:-10px" data-go="settings" aria-label="ตั้งค่า">${svg(I.gear)}</button></div>
 <h1 class="mut" style="font-size:15px;font-weight:400;margin-top:8px">${t.left < 0 ? 'ใช้เกินรายรับ' : 'เงินที่ใช้ได้'}</h1>${big(baht(t.left))}
 <div class="bar" role="img" aria-label="รายรับ ${num(t.inn)} ใช้ไป ${num(t.out)} เก็บ ${num(t.save)}">${base ? seg(t.out, 'spend') + seg(t.save, 'main') + seg(Math.max(t.left, 0), 'rest') : ''}</div>
 <div class="three"><div><span class="xs mut">รายรับ</span><b>${num(t.inn)}</b></div><div><span class="xs over">ใช้ไป</span><b>${num(t.out)}</b></div><div><span class="xs">เก็บ</span><b>${t.save < 0 ? '−' : ''}${num(t.save)}</b></div></div>
@@ -299,7 +318,7 @@ function render(top) {
   $('#app').innerHTML = locked || V.page === 'pin' ? pinPage() : PAGES[V.page]();
   if (top) scrollTo(0, 0);
 }
-function go(page) { if (page === 'home' || page === 'savings') V.q = ''; V.page = page; render(true); }
+function go(page) { if (page === 'home' || page === 'savings') V.q = ''; V.page = page; render(true); if (LIVE.includes(page) && Date.now() - sync.at > 3000) pull(); }
 let toastT;
 function toast(msg, undo) {
   const el = $('#toast'); clearTimeout(toastT);
@@ -324,6 +343,7 @@ const ACT = {
   delete: () => { const t = S.tx.find(x => x.id === V.draft.id), from = V.draft.from; commit({ op: 'txdel', id: t.id }); go(from); toast('ลบแล้ว', [{ op: 'tx', row: t }]); },
   undo: () => { const u = $('#toast').undo; $('#toast').className = ''; if (u) { commit(...u); render(); } },
   filter: d => { V.f = d.v; render(); },
+  refresh: () => pull(),
   retry: () => { toast('กำลังลองใหม่'); pull(); },
   'slip-ok': d => confirmSlips(S.slips.filter(s => s.id === d.id)),
   'slip-all': () => confirmSlips(S.slips.filter(s => slipReady(slipDraft(s)))),
@@ -392,8 +412,10 @@ document.addEventListener('change', e => { if (e.target.dataset.change === 'mont
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
   if (get('pin', null) && Date.now() - hiddenAt > 60000) { locked = true; pin = { v: '', first: '', msg: '' }; render(true); }
-  else if (!locked) pull();
+  else wake();
 });
+addEventListener('pageshow', wake);
+addEventListener('focus', wake);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', theme);
 addEventListener('online', () => { if (!locked) pull(); });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');

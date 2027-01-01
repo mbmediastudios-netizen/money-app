@@ -27,6 +27,9 @@ h2 { font-size: 17px; font-weight: 600; }
 .big { font-size: 54px; line-height: 64px; font-weight: 600; letter-spacing: -1.5px; white-space: nowrap; }
 .big.m { font-size: 44px; } .big.s { font-size: 34px; letter-spacing: -.5px; }
 .icon { width: 44px; height: 44px; padding: 0; border: 0; background: none; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+@keyframes spin { to { transform: rotate(-360deg); } }
+.spin svg { animation: spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .spin svg { animation: none; opacity: .5; } }
 .back { margin-left: -10px; }
 .head { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; }
 .head h1 { text-align: center; font-size: 18px; font-weight: 600; }
