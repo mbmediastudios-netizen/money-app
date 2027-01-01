@@ -125,7 +125,7 @@ const goalsSorted = () => S.goals.slice().sort((a, b) => (a.order ?? 99) - (b.or
 const TABS = [['home', 'หน้าแรก', I.home], ['list', 'รายการ', I.list], null, ['savings', 'เงินเก็บ', I.flag], ['summary', 'สรุป', I.chart]];
 const nav = () => `<nav aria-label="เมนูหลัก"><div>${TABS.map(t => t ? `<button data-go="${t[0]}" ${V.page === t[0] ? 'aria-current="page"' : ''}>${svg(t[2], 24, V.page === t[0] ? 2.2 : 1.8)}${t[1]}</button>` : `<button class="add" data-act="add" aria-label="จดรายการ">${svg(I.plus, 28, 2.4)}</button>`).join('')}</div></nav>`;
 const tabPage = h => `<div class="page tabs">${h}</div>${nav()}`;
-const sub = (title, h, to = 'home') => `<div class="page"><div class="head"><button class="icon back" data-go="${to}" aria-label="กลับ">${svg(I.back, 24, 2)}</button><h1>${title}</h1><span></span></div>${h}</div>`;
+const sub = (title, h, to = 'home') => `<div class="page sheet"><div class="grab" aria-hidden="true"></div><div class="head"><button class="icon back" data-go="${to}" aria-label="กลับ">${svg(I.back, 24, 2)}</button><h1>${title}</h1><span></span></div>${h}</div>`;
 const monthPick = () => `<label class="month">${monthName(V.month)}${svg(I.down, 18, 2)}<select data-change="month" aria-label="เลือกเดือน">${months().map(m => `<option value="${m}" ${m === V.month ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</select></label>`;
 const big = s => `<div class="big ${s.length > 13 ? 's' : s.length > 9 ? 'm' : ''}">${s}</div>`;
 const amt = t => t.type === 'รับ' ? '+' + num(t.amount) : t.type === 'จ่าย' ? '−' + num(t.amount) : (t.amount < 0 ? '−' : '') + num(t.amount);
@@ -329,8 +329,8 @@ function go(page) { if (page === 'home' || page === 'savings') V.q = ''; V.page 
 let toastT;
 function toast(msg, undo, act) {
   const el = $('#toast'); clearTimeout(toastT);
-  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-act="undo">เลิกทำ</button>' : act ? '<button data-act="reload">อัปเดต</button>' : ''}`;
-  el.undo = undo; el.className = 'on'; toastT = setTimeout(() => { el.className = ''; el.undo = null; }, act ? 15000 : undo ? 6000 : 2600);
+  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-act="undo">เลิกทำ</button>' : act ? `<button data-act="${act}">${act === 'reload' ? 'อัปเดต' : 'เปิดกลับ'}</button>` : ''}`;
+  el.undo = undo; el.className = 'on'; toastT = setTimeout(() => { el.className = ''; el.undo = null; }, act === 'reload' ? 15000 : act ? 6000 : undo ? 6000 : 2600);
 }
 const money = s => { s = String(s).replace(/[,\s฿]/g, ''); return s === '' ? null : /^\d+(\.\d{1,2})?$/.test(s) ? Number(s) : NaN; };
 
@@ -352,6 +352,7 @@ const ACT = {
   filter: d => { V.f = d.v; render(); },
   refresh: () => pull(),
   reload: () => location.reload(),
+  reopen: () => { $('#toast').className = ''; V.draft = closed; V.page = 'add'; render(true); },
   retry: () => { toast('กำลังลองใหม่'); pull(); },
   'slip-ok': d => confirmSlips(S.slips.filter(s => s.id === d.id)),
   'slip-all': () => confirmSlips(S.slips.filter(s => slipReady(slipDraft(s)))),
@@ -408,6 +409,40 @@ document.addEventListener('click', e => {
   if (!b || (locked && !/^pin/.test(b.dataset.act || ''))) return;
   if (b.dataset.go) go(b.dataset.go); else ACT[b.dataset.act](b.dataset);
 });
+/* ลากลงจากบนสุดของหน้าย่อยเพื่อปิด เหมือนหน้าต่างทั่วไปบน iPhone */
+let drag = null, closed = null;
+document.addEventListener('touchstart', e => {
+  const el = $('.sheet');
+  drag = el && !locked && e.touches.length === 1 && scrollY <= 0 && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) ? { el, x: e.touches[0].clientX, y: e.touches[0].clientY, d: 0, t: Date.now(), on: false } : null;
+}, { passive: true });
+document.addEventListener('touchmove', e => {
+  if (!drag) return;
+  const dx = e.touches[0].clientX - drag.x, dy = e.touches[0].clientY - drag.y;
+  if (!drag.on) {
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+    if (dy <= 0 || Math.abs(dx) > dy || !drag.el.isConnected) { drag = null; return; }
+    drag.on = true; drag.el.style.transition = 'none'; document.activeElement?.blur?.();
+  }
+  e.preventDefault();
+  drag.d = Math.max(0, dy);
+  drag.el.style.transform = `translateY(${drag.d}px)`; drag.el.style.opacity = 1 - Math.min(drag.d / 700, .5);
+}, { passive: false });
+function endDrag(e) {
+  const g = drag; drag = null;
+  if (!g?.on) return;
+  const fast = g.d > 50 && g.d / (Date.now() - g.t) > .6, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  g.el.style.transition = still ? 'none' : 'transform .2s ease-out, opacity .2s';
+  if (e.type === 'touchcancel' || !(g.d > 130 || fast) || !g.el.isConnected) { g.el.style.transform = ''; g.el.style.opacity = ''; return; }
+  g.el.style.transform = 'translateY(100%)'; g.el.style.opacity = 0;
+  setTimeout(() => {
+    if (!g.el.isConnected) return;
+    const d = V.page === 'add' && Number(V.draft.v) > 0 && !V.draft.id && !V.draft.slip ? V.draft : null;
+    g.el.querySelector('.back')?.click();
+    if (d) { closed = d; toast('ปิดโดยไม่ได้บันทึก', null, 'reopen'); }
+  }, still ? 0 : 180);
+}
+document.addEventListener('touchend', endDrag);
+document.addEventListener('touchcancel', endDrag);
 document.addEventListener('input', e => {
   const k = e.target.dataset.input, v = e.target.value;
   if (k === 'q') { V.q = v; $('#rows').innerHTML = listRows(); }
