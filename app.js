@@ -152,6 +152,9 @@ function planResult() {
   return `<div class="row between" style="margin-top:16px"><span>${rest < 0 ? 'ขาดเดือนละ' : 'เหลือใช้ต่อเดือน'}</span><b class="${rest < 0 ? 'over' : ''}" style="font-size:20px;font-weight:600">${num(rest)}</b></div>${rest > 0 ? `<div class="row between" style="margin-top:6px"><span>ใช้ได้เฉลี่ยวันละ</span><b class="in" style="font-size:24px;font-weight:600">${num(Math.floor(rest / days))}</b></div>` : '<p class="sm over" style="margin-top:6px">รายจ่ายประจำรวมเงินเก็บมากกว่ารายได้</p>'}`;
 }
 
+const cameFrom = {};
+const backTo = (page, d) => cameFrom[page] || d;
+
 /* ---------- ชิ้นส่วนหน้าจอ ---------- */
 const TABS = [['home', 'หน้าแรก', I.home], ['list', 'รายการ', I.list], null, ['savings', 'เงินเก็บ', I.flag], ['summary', 'สรุป', I.chart]];
 const nav = () => `<nav aria-label="เมนูหลัก"><div>${TABS.map(t => t ? `<button data-go="${t[0]}" ${V.page === t[0] ? 'aria-current="page"' : ''}>${svg(t[2], 24, V.page === t[0] ? 2.2 : 1.8)}${t[1]}</button>` : `<button class="add" data-act="add" aria-label="จดรายการ">${svg(I.plus, 28, 2.4)}</button>`).join('')}</div></nav>`;
@@ -267,7 +270,7 @@ ${st.rows.length ? `<div class="meter" role="img" aria-label="จ่ายแล
 <label class="field"><span>ลิงก์ตัวกลาง</span><input class="input" type="url" autocapitalize="off" autocorrect="off" spellcheck="false" id="c-url" value="${esc(get('url', ''))}" placeholder="https://script.google.com/…/exec"></label>
 <label class="field"><span>รหัสเชื่อมต่อ</span><input class="input" type="password" autocomplete="off" id="c-key" value="${esc(get('key', ''))}"></label>
 <p id="c-msg" class="sm over" role="alert" style="min-height:21px;margin-top:10px"></p><button class="btn" data-act="connect">${on ? 'บันทึกและตรวจสอบ' : 'เชื่อมต่อ'}</button>
-${on ? '<button class="btn warn" style="margin-top:10px" data-act="disconnect">เลิกเชื่อมเครื่องนี้</button><p class="sm mut" style="margin-top:8px">ข้อมูลใน Google Sheet จะยังอยู่ครบ</p>' : ''}`, 'settings');
+${on ? '<button class="btn warn" style="margin-top:10px" data-act="disconnect">เลิกเชื่อมเครื่องนี้</button><p class="sm mut" style="margin-top:8px">ข้อมูลใน Google Sheet จะยังอยู่ครบ</p>' : ''}`, backTo('connect', 'settings'));
   },
   guide() {
     const on = !!get('url', '');
@@ -281,7 +284,7 @@ ${on ? '<div class="row" style="gap:8px;margin-top:14px"><button class="btn line
   },
   budget() {
     return sub('งบและหมวด', `<p style="margin-top:12px">งบต่อเดือน เว้นว่างได้ถ้าไม่ต้องการตั้ง</p>${catsOf('จ่าย').map((c, i) => `<label class="set"><span class="grow">${esc(c.name)}</span><input class="input" style="width:132px;text-align:right" inputmode="decimal" data-budget="${i}" value="${c.budget || ''}" placeholder="ไม่ตั้ง"></label>`).join('')}<button class="btn" style="margin-top:12px" data-act="budget-save">บันทึกงบ</button>
-<h2 style="margin-top:32px">เพิ่มหมวด</h2><div class="seg">${['จ่าย', 'รับ'].map(t => `<button data-act="cat-type" data-v="${t}" aria-pressed="${(V.catType || 'จ่าย') === t}">${t}</button>`).join('')}</div><div class="row" style="gap:8px;margin-top:10px"><input class="input grow" id="newcat" maxlength="24" aria-label="ชื่อหมวดใหม่" placeholder="ชื่อหมวดใหม่"><button class="btn line" style="width:88px" data-act="cat-add">เพิ่ม</button></div>`, 'settings');
+<h2 style="margin-top:32px">เพิ่มหมวด</h2><div class="seg">${['จ่าย', 'รับ'].map(t => `<button data-act="cat-type" data-v="${t}" aria-pressed="${(V.catType || 'จ่าย') === t}">${t}</button>`).join('')}</div><div class="row" style="gap:8px;margin-top:10px"><input class="input grow" id="newcat" maxlength="24" aria-label="ชื่อหมวดใหม่" placeholder="ชื่อหมวดใหม่"><button class="btn line" style="width:88px" data-act="cat-add">เพิ่ม</button></div>`, backTo('budget', 'settings'));
   }
 };
 function eta(g, h) {
@@ -447,7 +450,7 @@ const ACT = {
     msg('กำลังตรวจสอบ');
     let r; try { r = await call(url, { key, action: 'sync', ops: [] }); } catch { r = { ok: false, error: 'offline' }; }
     if (!r.ok) return msg(r.error === 'offline' ? 'ติดต่อตัวกลางไม่ได้ ตรวจลิงก์และสัญญาณเน็ต' : errText(r));
-    set('url', url); set('key', key); navigator.storage?.persist?.().catch(() => {}); sync.error = ''; go('settings'); toast('เชื่อมต่อแล้ว'); pull();
+    set('url', url); set('key', key); navigator.storage?.persist?.().catch(() => {}); sync.error = ''; go(backTo('connect', 'settings')); toast('เชื่อมต่อแล้ว'); pull();
   },
   disconnect: () => { if (confirm(queue.length ? `มี ${queue.length} รายการที่ยังไม่ได้ส่งขึ้น Google Sheet และจะหายไป เลิกเชื่อมเลยไหม` : 'ลบรหัสและสำเนาข้อมูลออกจากเครื่องนี้ไหม')) { wipe(); go('home'); } },
   copy: async d => { try { await navigator.clipboard.writeText(get(d.v, '')); toast('คัดลอกแล้ว'); } catch { toast('คัดลอกไม่ได้ ลองเปิดผ่าน Safari'); } },
@@ -456,7 +459,7 @@ const ACT = {
     const cs = catsOf('จ่าย'), vals = [...document.querySelectorAll('[data-budget]')].map(e => money(e.value));
     if (vals.some(Number.isNaN)) return toast('งบต้องเป็นตัวเลข');
     const ops = cs.map((c, i) => ({ c, b: vals[i] || null })).filter(x => (x.c.budget || null) !== x.b).map(x => ({ op: 'cat', row: { type: 'จ่าย', name: x.c.name, budget: x.b } }));
-    if (ops.length) commit(...ops); go('settings'); toast('บันทึกงบแล้ว');
+    if (ops.length) commit(...ops); go(backTo('budget', 'settings')); toast('บันทึกงบแล้ว');
   },
   'cat-type': d => { V.catType = d.v; document.querySelectorAll('[data-act=cat-type]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === d.v)); },
   'cat-add': () => {
@@ -475,7 +478,11 @@ function wipe() { ['url', 'key', 'cache', 'queue'].forEach(del); S = blank(); qu
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act],[data-go]');
   if (!b || (locked && !/^pin/.test(b.dataset.act || ''))) return;
-  if (b.dataset.go) go(b.dataset.go); else ACT[b.dataset.act](b.dataset);
+  if (b.dataset.go) {
+    // จำว่าเปิดมาจากหน้าไหน ปิดแล้วจะได้กลับไปหน้านั้น
+    if (!b.classList.contains('back')) cameFrom[b.dataset.go] = V.page;
+    go(b.dataset.go);
+  } else ACT[b.dataset.act](b.dataset);
 });
 /* ลากลงจากบนสุดของหน้าย่อยเพื่อปิด เหมือนหน้าต่างทั่วไปบน iPhone */
 let drag = null, closed = null;
