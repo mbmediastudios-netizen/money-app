@@ -180,3 +180,20 @@ test('เติมคอลัมน์ธนาคารให้ชีตเ�
   assert.equal(s.post({ key, action: 'sync' }).state.tx[0].bank, 'KBANK>SCB');
   assert.ok(s.sheets['รายการ'].g[0].includes('ธนาคาร'));
 });
+
+test('สลิป ttb และ SCB ที่โอนผ่านพร้อมเพย์', () => {
+  const { ctx } = makeServer(), n = new Date('2027-01-02T02:00:00+07:00'), me = ['สมชาย ใจดี'];
+  const ttb = 'โอนเงินสำเร็จ\n2 ม.ค. 70, 01:20 น.\n5.00\nค่าธรรมเนียม 0.00\n';
+  const scb = '\nโอนเงินสำเร็จ\n02 ม.ค. 2570 - 01:08\nรหัสอ้างอิง: 202701020eyTest00000000\nจาก\n';
+  const tail = 'จำนวนเงิน\n17.00\nผู้รับเงินสามารถสแกนคิวอาร์โค้ดนี้เพื่อ\nตรวจสอบสถานะการโอนเงิน\n2027';
+  [
+    ['ttb\n' + ttb + 'ttb\nนาย สมชาย ใจดี\nXXX-X-XX111-4\nttb\nPrompt\nPay\nนาย สมชาย ใจดี\nX-XXXX-XXXX2-22-7\nพร้อมเพย์\nรหัสอ้างอิง: 270102012021000000\n2027\nDISNEY', 5, 'TTB'],
+    ['ttb\n' + ttb + 'ttb ttb ttb ttb\nนาย สมชาย ใจดี\nttb XXX-X-XX111-4\nttb\nนาย สมชาย ใจดี\nPrompt\nPay\nX-XXXX-XXXX2-22-7\nพร้อมเพย์\nรหัสอ้างอิง: 270102012021000000', 5, 'TTB'],
+    ['SCB' + scb + 'นาย สมชาย ใ.\nxxx-xxx111-1\nไปยัง\nนาย สมชาย ใจดี\nx-xxxx-xxxx222-7\n' + tail, 17, 'SCB'],
+    ['SCB ◊' + scb + '8 นาย สมชาย ใ.\nxxx-xxx111-1\nไปยัง\nนาย สมชาย ใจดี\nx-xxxx-xxxx222-7\n' + tail, 17, 'SCB']
+    ,[ttb + 'ttb\nXXX-X-XX111-4\nttb\nPrompt Pay\nนาย สมชาย ใจดี\nX-XXXX-XXXX2-22-7\nรหัสอ้างอิง: 270102012021000000\n2027\nODisney', 5, 'TTB']
+  ].forEach(([text, amount, bank]) => {
+    const s = ctx.parseSlip(text, n);
+    assert.deepEqual([s.amount, s.date.slice(0, 10), s.fromBank, s.toBank, s.to, ctx.slipType(s, me)], [amount, '2027-01-02', bank, 'PROMPTPAY', 'นาย สมชาย ใจดี', 'ย้ายเงิน']);
+  });
+});

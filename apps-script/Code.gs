@@ -21,7 +21,7 @@ var LATER = { bank: 1 }; // คอลัมน์ที่เพิ่มที�
 var WAIT = 'รอตรวจ';
 var TZ = 'Asia/Bangkok';
 var START = '2027-01-01'; // ไม่เก็บสลิปก่อนวันนี้ (1 ม.ค. 2570)
-var PARSER = '6'; // เพิ่มเลขเมื่อปรับตัวอ่านสลิป แล้วสลิปที่รอตรวจจะถูกอ่านใหม่เอง
+var PARSER = '7'; // เพิ่มเลขเมื่อปรับตัวอ่านสลิป แล้วสลิปที่รอตรวจจะถูกอ่านใหม่เอง
 
 /* ---------- ตั้งค่าครั้งแรก ---------- */
 
@@ -277,11 +277,14 @@ function slipBanks_(lines, from, to) {
   var f = at(from, 0), t = at(to, f + 1), out = ['', ''];
   lines.forEach(function (l, i) {
     if (i === f || i === t || l.length > 45) return;
-    var hit = BANKS.filter(function (b) { return (/^(ธ\.|ธนาคาร|บมจ)/.test(l) || l.replace(/[^ก-๙]/g, '').length <= 14) && b[1].test(l) || b[2].test(l); })[0];
+    var w = l.replace(/[^A-Za-zก-๙+.\s]/g, '').trim(); // ตัดสัญลักษณ์จากโลโก้ เช่น "SCB ◊"
+    var hit = BANKS.filter(function (b) { return (/^(ธ\.|ธนาคาร|บมจ)/.test(l) || l.replace(/[^ก-๙]/g, '').length <= 14) && b[1].test(l) || b[2].test(w); })[0];
     if (!hit) return;
     var side = t >= 0 && i > t ? 1 : 0;
     if (!out[side]) out[side] = hit[0];
   });
+  // โอนผ่านพร้อมเพย์จะไม่บอกธนาคารผู้รับ มีแค่โลโก้ คำว่าพร้อมเพย์ หรือเลขบัตรประชาชนแบบปิดบัง (x-xxxx-xxxx...)
+  if (!out[1] && lines.some(function (l, i) { return i !== f && i !== t && (/^(รหัส)?พร้อมเพย์|^prompt ?pay$|^x-xxxx-[x\d]/i.test(l) || /^prompt$/i.test(l) && /^pay$/i.test(lines[i + 1] || '')); })) out[1] = 'PROMPTPAY';
   return out;
 }
 
@@ -340,26 +343,31 @@ function slipRef_(lines) {
 }
 
 function slipNames_(lines) {
-  var noise = /สำเร็จ|ธนาคาร|ธ\.|ค่าธรรมเนียม|จ.?นวน|บาท|อ้างอิง|เลขที่|รหัส|บันทึก|สแกน|ตรวจสอบ|สลิป|คงเหลือ|วันที่|เวลา|พร้อมเพย์|วอลเล็ท|บัญชี|ออมสิน|กสิกร|ไทยพาณิชย์|กรุงเทพ|กรุงไทย|กรุงศรี|ทหารไทย|ธนชาต|prompt ?pay|\b(success|successful|transfer|amount|fee|ref|scan|verify|date|thb|wallet)\b|^(bank|scb|ktb|ttb|kbank|bbl|bay|gsb|krungthai|krungsri|next|make by.*|k ?(\+|plus))$/i;
+  var noise = /สำเร็จ|ธนาคาร|ธ\.|ค่าธรรมเนียม|จ.?นวน|บาท|อ้างอิง|เลขที่|รหัส|บันทึก|สแกน|ตรวจสอบ|สลิป|คงเหลือ|วันที่|เวลา|พร้อมเพย์|วอลเล็ท|บัญชี|ออมสิน|กสิกร|ไทยพาณิชย์|กรุงเทพ|กรุงไทย|กรุงศรี|ทหารไทย|ธนชาต|prompt ?pay|\b(success|successful|transfer|amount|fee|ref|scan|verify|date|thb|wallet)\b|^(bank|scb|ktb|ttb|kbank|bbl|bay|gsb|krungthai|krungsri|next|(ttb\s*){2,}|prompt|pay|make by.*|k ?(\+|plus))$/i;
   var bank = /^(ธ\.|ธนาคาร|รหัสพร้อมเพย์|พร้อมเพย์)|[xX*•]{2,}|\bbank\b/;
   // ชื่อบริษัทยาวถูกตัดเป็นสองบรรทัด เช่น "ABC CO.," ต่อด้วย "LTD."
   lines = lines.reduce(function (a, l) {
     if (a.length && /,$/.test(a[a.length - 1])) a[a.length - 1] += ' ' + l; else a.push(l);
     return a;
-  }, []).map(function (l) { return l.replace(/[:#]\s?\d{3,}(?=\))/g, ''); });
-  var out = [], anchor = -1;
+  }, []).map(function (l) { return l.replace(/[:#]\s?\d{3,}(?=\))/g, '').replace(/^[^ก-๙]{1,4}\s+(?=(นาย|นางสาว|นาง|น\.\s?ส\.)\s*[ก-๙])/, ''); });
+  var out = [], anchor = -1, footer = false;
   lines.forEach(function (l, i) {
+    if (out.length && /อ้างอิง.*\d{6}|^20\d\d$/.test(l)) footer = true; // ท้ายสลิปมีแต่ลายตกแต่ง เช่น "Disney"
     var titled = /^(จาก|ไปยัง|ไปที่|ถึง|ผู้โอน|ผู้รับ(เงิน)?|from|to)?\s*:?\s*(นาย|นางสาว|นาง|น\.\s?ส\.|ด\.ช\.|ด\.ญ\.|บจก\.?|บมจ\.?|บริษัท|หจก\.?|ร้าน|mr\.?\s|mrs\.?\s|ms\.?\s|miss\s)/i.test(l);
     var n = l.replace(/^(จาก|ไปยัง|ไปที่|ถึง|ผู้โอน|ผู้รับ(เงิน)?|payment to|from\b|to\b)\s*:?\s*/i, '').trim();
-    if (!n || n.length > 60 || (!titled && noise.test(n))) return;
+    if (!n || n.length > 60 || (footer && !titled) || (!titled && noise.test(n))) return;
     if ((n.match(/[A-Za-zก-ฮ]/g) || []).length < 3) return;
     if (/[xX*•]{2,}|\d{4,}|\d:\d\d|\d{1,2}\s*[ก-ฮ]{1,2}\.\s*[ก-ฮ]/.test(n)) return;
     if (/^\d{1,2}\s/.test(n) && slipDate_(n, new Date())) return;
     if (anchor < 0 && bank.test(lines[i + 1] || '')) anchor = out.length;
-    out.push({ n: n.replace(/\s+/g, ' '), titled: titled });
+    out.push({ n: n.replace(/\s+/g, ' '), titled: titled, i: i });
   });
   // ข้อความก่อนชื่อผู้โอนมักเป็นโลโก้ เช่น PromptPay หรือชื่อวอลเล็ต
-  return out.filter(function (x, i) { return i >= anchor || x.titled; }).map(function (x) { return x.n; });
+  out = out.filter(function (x, i) { return i >= anchor || x.titled; });
+  // มีเลขบัญชีทั้งก่อนและหลังชื่อเดียวที่อ่านได้ แปลว่าอ่านชื่อผู้โอนไม่ออก ชื่อนั้นคือผู้รับ
+  function acct(from, to) { return lines.slice(from, to).some(function (l) { return /^[x*]{1,3}-[x*]/i.test(l); }); }
+  if (out.length === 1 && acct(0, out[0].i) && acct(out[0].i + 1)) out.unshift({ n: '' });
+  return out.map(function (x) { return x.n; });
 }
 
 /** เทียบชื่อแบบตัดคำนำหน้า เพราะสลิปมักย่อนามสกุล เช่น "นาย สมชาย ใ" */
@@ -377,5 +385,6 @@ function isMe(name, me) {
 
 function slipType(s, me) {
   var from = isMe(s.from, me), to = isMe(s.to, me);
+  if (to && !s.from && s.fromBank) return 'ย้ายเงิน'; // อ่านชื่อผู้โอนไม่ออก แต่เป็นสลิปจากแอปธนาคารของเรา
   return from && to ? 'ย้ายเงิน' : to ? 'รับ' : 'จ่าย';
 }
