@@ -12,10 +12,11 @@ var TABS = {
   slip: { name: 'สลิปรอตรวจ', cols: { id: 'รหัส', at: 'รับเข้าเมื่อ', date: 'วันเวลาในสลิป', type: 'ประเภท', amount: 'จำนวนเงิน', from: 'ผู้โอน', to: 'ผู้รับ', cat: 'หมวดที่เดา', ref: 'เลขอ้างอิงสลิป', text: 'ข้อความที่อ่านได้', status: 'สถานะ' } },
   goal: { name: 'เป้าเงินเก็บ', cols: { id: 'รหัส', name: 'ชื่อเป้า', target: 'ยอดเป้าหมาย', order: 'ลำดับ', closed: 'ปิดแล้ว' } },
   cat: { name: 'หมวดและงบ', cols: { type: 'ประเภท', name: 'หมวด', budget: 'งบต่อเดือน', order: 'ลำดับ' } },
-  shop: { name: 'ร้านที่จำไว้', cols: { name: 'ชื่อร้าน', type: 'ประเภท', cat: 'หมวด', at: 'ใช้ล่าสุด' } }
+  shop: { name: 'ร้านที่จำไว้', cols: { name: 'ชื่อร้าน', type: 'ประเภท', cat: 'หมวด', at: 'ใช้ล่าสุด' } },
+  fixed: { name: 'รายจ่ายประจำ', create: true, cols: { id: 'รหัส', name: 'รายการ', amount: 'จำนวนเงิน', day: 'วันที่จ่าย', cat: 'หมวด', slip: 'ชื่อในสลิป', order: 'ลำดับ', closed: 'ปิดแล้ว' } }
 };
 var DATE_COLS = { date: 1, at: 1 };
-var NUM_COLS = { amount: 1, target: 1, budget: 1, order: 1 };
+var NUM_COLS = { amount: 1, target: 1, budget: 1, order: 1, day: 1 };
 var WAIT = 'รอตรวจ';
 var TZ = 'Asia/Bangkok';
 var START = '2027-01-01'; // ไม่เก็บสลิปก่อนวันนี้ (1 ม.ค. 2570)
@@ -90,6 +91,12 @@ function open_(k) {
   var ss = SpreadsheetApp.getActiveSpreadsheet(), t = TABS[k];
   if (ss.getSpreadsheetTimeZone() !== TZ) ss.setSpreadsheetTimeZone(TZ);
   var sh = ss.getSheetByName(t.name);
+  if (!sh && t.create) {
+    sh = ss.insertSheet(t.name, ss.getNumSheets());
+    var names = Object.keys(t.cols).map(function (c) { return t.cols[c]; });
+    sh.getRange(1, 1, 1, names.length).setValues([names]).setFontWeight('bold').setFontColor('#FFFFFF').setBackground('#17304F');
+    sh.setFrozenRows(1);
+  }
   if (!sh) throw new Error('ไม่พบแท็บ "' + t.name + '"');
   var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
   var at = {};
@@ -122,7 +129,7 @@ function put_(k, row, match) {
   var range = o.sh.getRange(r, 1, 1, o.width), vals = range.getValues(), fmts = range.getNumberFormats();
   Object.keys(o.at).forEach(function (c) {
     var k = o.at[c], v = row[c];
-    fmts[0][k] = c === 'order' ? '0' : NUM_COLS[c] ? '#,##0.00' : DATE_COLS[c] ? 'yyyy-mm-dd hh:mm' : '@';
+    fmts[0][k] = c === 'order' || c === 'day' ? '0' : NUM_COLS[c] ? '#,##0.00' : DATE_COLS[c] ? 'yyyy-mm-dd hh:mm' : '@';
     if (!(c in row)) return;
     if (NUM_COLS[c]) v = v === null || v === '' || !isFinite(v) ? '' : Number(v);
     else if (DATE_COLS[c]) v = /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(v) ? Utilities.parseDate(v, o.tz, 'yyyy-MM-dd HH:mm') : '';
@@ -151,6 +158,9 @@ function applyOp_(op) {
   else if (op.op === 'slip' && op.id) { if (read_('slip').some(byId_(op.id))) put_('slip', { status: op.status }, byId_(op.id)); }
   else if (op.op === 'goal' && w.id) { w.closed = ''; put_('goal', w, byId_(w.id)); }
   else if (op.op === 'goaldel' && op.id) { if (read_('goal').some(byId_(op.id))) put_('goal', { closed: 'ใช่' }, byId_(op.id)); }
+  else if (op.op === 'fixed' && w.id) { w.closed = ''; put_('fixed', w, byId_(w.id)); }
+  else if (op.op === 'fixeddel' && op.id) { if (read_('fixed').some(byId_(op.id))) put_('fixed', { closed: 'ใช่' }, byId_(op.id)); }
+  else if (op.op === 'plan') PropertiesService.getScriptProperties().setProperty('PLAN', JSON.stringify({ income: Number(op.plan && op.plan.income) || 0, save: Number(op.plan && op.plan.save) || 0 }));
   else if (op.op === 'cat' && w.name) put_('cat', w, function (r) { return r.type === w.type && r.name === w.name; });
   else if (op.op === 'shop' && w.name) { w.at = now_(); put_('shop', w, function (r) { return r.name === w.name && r.type === w.type; }); }
   else if (op.op === 'me') { PropertiesService.getScriptProperties().setProperty('ME', JSON.stringify(op.names || [])); reread_(); }
@@ -169,6 +179,8 @@ function state_() {
     slips: clean(read_('slip').filter(function (r) { return r.id && r.status === WAIT; }), ['text', 'status']),
     goals: clean(read_('goal').filter(function (r) { return r.id && !r.closed; }), ['closed']),
     cats: clean(read_('cat').filter(function (r) { return r.name; }), []),
+    fixed: clean(read_('fixed').filter(function (r) { return r.id && !r.closed; }), ['closed']),
+    plan: JSON.parse(PropertiesService.getScriptProperties().getProperty('PLAN') || '{}'),
     me: me_()
   };
 }

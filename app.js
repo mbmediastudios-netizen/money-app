@@ -8,9 +8,9 @@ const set = (k, v) => { try { localStorage.setItem(P + k, JSON.stringify(v)); re
 const del = k => { try { localStorage.removeItem(P + k); } catch {} };
 
 const CATS = { 'จ่าย': ['อาหาร', 'เดินทาง', 'ที่พัก', 'ของใช้', 'ช้อปปิ้ง', 'บิลค่าน้ำไฟ', 'สุขภาพ', 'บันเทิง', 'อื่น ๆ'], 'รับ': ['เงินเดือน', 'ฟรีแลนซ์', 'ขายของ', 'โบนัส', 'อื่น ๆ'] };
-const blank = () => ({ tx: [], slips: [], goals: [], me: [], cats: Object.entries(CATS).flatMap(([type, xs]) => xs.map((name, i) => ({ type, name, budget: null, order: i + 1 }))) });
+const blank = () => ({ tx: [], slips: [], goals: [], me: [], fixed: [], plan: {}, cats: Object.entries(CATS).flatMap(([type, xs]) => xs.map((name, i) => ({ type, name, budget: null, order: i + 1 }))) });
 
-let S = get('cache', null) || blank();
+let S = { ...blank(), ...get('cache', {}) };
 let queue = get('queue', []);
 let sync = { busy: false, error: '', again: false, run: 0, at: 0, start: 0 };
 let V = { page: 'home', month: '', q: '', f: 'ทั้งหมด' };
@@ -46,6 +46,9 @@ function apply(s, o) {
   else if (o.op === 'goal') put(s.goals, r, x => x.id === r.id);
   else if (o.op === 'goaldel') s.goals = s.goals.filter(x => x.id !== o.id);
   else if (o.op === 'cat') put(s.cats, r, x => x.type === r.type && x.name === r.name);
+  else if (o.op === 'fixed') put(s.fixed, r, x => x.id === r.id);
+  else if (o.op === 'fixeddel') s.fixed = s.fixed.filter(x => x.id !== o.id);
+  else if (o.op === 'plan') s.plan = o.plan;
   else if (o.op === 'me') s.me = o.names;
 }
 function commit(...ops) {
@@ -65,7 +68,7 @@ async function call(url, body) {
 }
 const ERR = { bad_key: 'รหัสเชื่อมต่อไม่ถูกต้อง', busy: 'ชีตกำลังถูกใช้งาน ลองใหม่อีกครั้ง', not_app: 'ลิงก์ตัวกลางยังเปิดไม่ถูกแบบ ตอน Deploy ต้องเลือก Who has access เป็น Anyone', offline: 'ต่อเน็ตไม่ได้ รายการรอส่งอยู่ในเครื่อง' };
 const errText = r => ERR[r.error] || r.message || 'เชื่อมต่อไม่สำเร็จ ลองใหม่อีกครั้ง';
-const LIVE = ['home', 'slips', 'list', 'savings', 'summary', 'settings'];
+const LIVE = ['home', 'slips', 'list', 'savings', 'summary', 'settings', 'fixed'];
 // ไม่วาดทับหน้าที่กำลังพิมพ์อยู่
 const canDraw = () => !locked && LIVE.includes(V.page) && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName);
 // แสดงสถานะเฉพาะตอนเปิดแอปหรือสั่งเอง รอบที่เช็กเบื้องหลังทำเงียบ ๆ
@@ -89,7 +92,7 @@ async function pull(quiet) {
   if (get('url', '') !== url || get('key', '') !== key) return;
   if (r.ok) {
     queue = queue.slice(ops.length);
-    S = r.state;
+    S = { ...blank(), ...r.state };
     queue.forEach(o => apply(S, o));
     set('queue', queue); set('cache', S); sync.error = '';
   } else sync.error = errText(r);
@@ -120,6 +123,34 @@ function months() { const s = new Set(S.tx.map(t => t.date.slice(0, 7)).filter(B
 const catsOf = type => S.cats.filter(c => c.type === type).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
 const saved = id => round(S.tx.filter(t => t.type === 'เก็บ' && t.goal === id).reduce((a, t) => a + t.amount, 0));
 const goalsSorted = () => S.goals.slice().sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+
+const fixedSorted = () => S.fixed.slice().sort((a, b) => (a.day || 99) - (b.day || 99) || (a.order ?? 99) - (b.order ?? 99));
+const plainName = x => String(x || '').toLowerCase().replace(/[\s.,()\-_/]/g, '');
+function pays(f, t) {
+  const b = plainName(t.name), a = plainName(f.slip), n = plainName(f.name);
+  if (!b) return false;
+  if (a.length > 2 && b.includes(a)) return true;
+  if (n.length > 2 && (b.includes(n) || (b.length > 3 && n.includes(b)))) return true;
+  return (/ค่าไฟ/.test(n) && /การไฟฟ้า/.test(b)) || (/ค่าน้ำ/.test(n) && /การประปา/.test(b));
+}
+/** จับคู่รายการประจำกับรายจ่ายจริงของเดือน หนึ่งรายจ่ายนับให้บิลเดียว */
+function fixedStatus(m) {
+  const used = new Set(), tx = inMonth(m).filter(t => t.type === 'จ่าย');
+  const rows = fixedSorted().map(f => {
+    const hit = tx.filter(t => !used.has(t.id) && pays(f, t)).sort((a, b) => Math.abs(a.amount - f.amount) - Math.abs(b.amount - f.amount))[0];
+    if (hit) used.add(hit.id);
+    return { f, hit };
+  });
+  const total = round(rows.reduce((a, x) => a + (x.f.amount || 0), 0)), left = round(rows.filter(x => !x.hit).reduce((a, x) => a + (x.f.amount || 0), 0));
+  return { rows, total, left, paid: rows.filter(x => x.hit).length };
+}
+// อ่านจากช่องที่พิมพ์อยู่เสมอ เพราะการซิงก์อาจเพิ่งทับค่าเดิม
+function readPlan() { const f = k => { const n = money($(`[data-input=plan-${k}]`).value); return n > 0 ? n : 0; }; S.plan = { income: f('income'), save: f('save') }; }
+function planResult() {
+  const { total } = fixedStatus(thisMonth()), p = S.plan || {}, rest = round((p.income || 0) - total - (p.save || 0)), days = new Date(+thisMonth().slice(0, 4), +thisMonth().slice(5), 0).getDate();
+  if (!p.income) return '<p class="sm mut" style="margin-top:12px">ใส่รายได้ต่อเดือน เพื่อดูว่าใช้ได้วันละเท่าไร</p>';
+  return `<div class="row between" style="margin-top:16px"><span>${rest < 0 ? 'ขาดเดือนละ' : 'เหลือใช้ต่อเดือน'}</span><b class="${rest < 0 ? 'over' : ''}" style="font-size:20px;font-weight:600">${num(rest)}</b></div>${rest > 0 ? `<div class="row between" style="margin-top:6px"><span>ใช้ได้เฉลี่ยวันละ</span><b class="in" style="font-size:24px;font-weight:600">${num(Math.floor(rest / days))}</b></div>` : '<p class="sm over" style="margin-top:6px">รายจ่ายประจำรวมเงินเก็บมากกว่ารายได้</p>'}`;
+}
 
 /* ---------- ชิ้นส่วนหน้าจอ ---------- */
 const TABS = [['home', 'หน้าแรก', I.home], ['list', 'รายการ', I.list], null, ['savings', 'เงินเก็บ', I.flag], ['summary', 'สรุป', I.chart]];
@@ -194,13 +225,31 @@ ${gs.map(g => { const h = saved(g.id), pc = g.target ? Math.max(0, Math.min(100,
 ${g.isNew ? '' : `<div class="row between" style="margin-top:28px"><h2>เก็บได้แล้ว</h2><b style="font-size:20px;font-weight:600">${baht(saved(g.id))}</b></div><div class="row" style="gap:8px;margin-top:12px"><button class="btn line grow" data-act="goal-in">เก็บเพิ่ม</button><button class="btn line grow" data-act="goal-out">ถอนออก</button></div><button class="btn warn" style="margin-top:28px" data-act="goal-del">ลบเป้านี้</button><p class="sm mut" style="margin-top:8px">รายการเงินเก็บที่เคยจดไว้จะยังอยู่</p>`}`, g.from);
   },
   summary() {
-    const m = V.month, pm = prevMonth(m), t = totals(m), p = totals(pm), by = mo => inMonth(mo).filter(x => x.type === 'จ่าย').reduce((a, x) => (a[x.cat] = round((a[x.cat] || 0) + x.amount), a), {});
+    const fx = fixedStatus(thisMonth()), m = V.month, pm = prevMonth(m), t = totals(m), p = totals(pm), by = mo => inMonth(mo).filter(x => x.type === 'จ่าย').reduce((a, x) => (a[x.cat] = round((a[x.cat] || 0) + x.amount), a), {});
     const a = by(m), b = by(pm), budget = Object.fromEntries(catsOf('จ่าย').map(c => [c.name, c.budget])), names = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort((x, y) => (a[y] || 0) - (a[x] || 0)), max = Math.max(1, ...Object.values(a), ...Object.values(b)), diff = round(t.out - p.out);
     return tabPage(`<div class="row between"><h1 class="title">สรุป</h1>${monthPick()}</div><div class="mut" style="margin-top:6px;font-size:15px">ใช้ไป</div>${big(baht(t.out))}
 <div class="mut" style="font-size:15px">${!p.out ? 'ยังไม่มีข้อมูลเดือนก่อนให้เทียบ' : diff > 0 ? `มากกว่าเดือนก่อน ${num(diff)}` : diff < 0 ? `น้อยกว่าเดือนก่อน ${num(diff)}` : 'เท่ากับเดือนก่อน'}</div>
+<button class="set" style="margin-top:14px;border-bottom:1px solid var(--line)" data-go="fixed"><span class="grow">รายจ่ายประจำเดือน<small>${fx.rows.length ? `รวม ${num(fx.total)} · ${fx.left ? `เหลือต้องจ่าย ${num(fx.left)}` : 'เดือนนี้จ่ายครบแล้ว'}` : 'รวมบิลทุกเดือน และคำนวณเงินใช้ต่อวัน'}</small></span>${svg(I.next, 18, 2)}</button>
 ${names.length ? `<div class="key row xs mut" style="gap:18px;margin:14px 0 10px"><span><i></i>${MF[+m.slice(5) - 1]}</span><span><i class="p"></i>${MF[+pm.slice(5) - 1]}</span></div>` : ''}
 ${names.map(n => { const v = a[n] || 0, w = b[n] || 0, bu = budget[n], over = bu && v > bu; return `<div class="cmp"><div class="row between"><span style="font-weight:500">${esc(n || 'ไม่ระบุหมวด')}</span><span style="font-size:17px;font-weight:600">${num(v)}</span></div><i aria-hidden="true" style="width:${v / max * 100}%"></i><i aria-hidden="true" style="width:${w / max * 100}%"></i><div class="xs ${over ? 'over' : 'mut'}" style="margin-top:4px;${over ? 'font-weight:600' : ''}">${bu ? (over ? `เกินงบ ${num(v - bu)} (งบ ${num(bu)})` : v === bu ? `ตามงบ ${num(bu)}` : `เหลืองบ ${num(bu - v)}`) : `เดือนก่อน ${num(w)}`}</div></div>`; }).join('') || '<p class="empty" style="margin-top:16px">ยังไม่มีรายจ่ายในเดือนนี้</p>'}
 <button class="btn line" style="margin-top:14px" data-go="budget">ตั้งงบรายหมวด</button>`);
+  },
+  fixed() {
+    const m = thisMonth(), st = fixedStatus(m), p = S.plan || {}, pc = st.total ? Math.round((st.total - st.left) / st.total * 100) : 0, today = +now().slice(8, 10);
+    return sub('รายจ่ายประจำเดือน', `<div class="mut" style="margin-top:12px;font-size:15px">รวมต่อเดือน</div>${big(baht(st.total))}
+${st.rows.length ? `<div class="meter" role="img" aria-label="จ่ายแล้ว ${pc}%"><i style="width:${pc}%"></i></div><div class="row between sm mut" style="margin-top:8px"><span>${MF[+m.slice(5) - 1]} จ่ายแล้ว ${st.paid} จาก ${st.rows.length}</span><span>${st.left ? `เหลือต้องจ่าย ${num(st.left)}` : 'จ่ายครบแล้ว'}</span></div>` : ''}
+<div style="margin-top:18px">${st.rows.map(({ f, hit }) => { const late = !hit && f.day && f.day < today, soon = !hit && f.day && f.day >= today && f.day - today <= 3; return `<div class="tx"><button class="grow" style="border:0;background:none;padding:0;text-align:left;min-height:46px" data-act="fixed-edit" data-id="${esc(f.id)}"><span class="n" style="display:block">${esc(f.name)}</span><span class="xs ${late || soon ? 'over' : 'mut'}">${hit ? `จ่ายแล้ว ${shortDate(hit.date)}` : f.day ? (late ? `เลยกำหนดวันที่ ${f.day}` : f.day === today ? 'ครบกำหนดวันนี้' : `ทุกวันที่ ${f.day}`) : 'ไม่ได้กำหนดวัน'}</span></button><span class="a">${num(hit ? hit.amount : f.amount)}</span>${hit ? `<span class="in" style="width:64px;text-align:center" aria-label="จ่ายแล้ว">${svg('M5 12.5l4.5 4.5L19 7', 24, 2.4)}</span>` : `<button class="chip" style="width:64px;padding:4px" data-act="fixed-pay" data-id="${esc(f.id)}">จ่าย</button>`}</div>`; }).join('') || '<p class="empty">ใส่บิลที่จ่ายทุกเดือน เช่น ค่าไฟ ค่าเน็ต ค่าเช่า ค่าผ่อน แล้วระบบจะรวมให้</p>'}</div>
+<button class="btn ${st.rows.length ? 'line' : ''}" style="margin-top:12px" data-act="fixed-new">เพิ่มรายจ่ายประจำ</button>
+<h2 style="margin-top:32px">คำนวณเงินใช้ต่อวัน</h2><div class="row" style="gap:8px;align-items:flex-start"><label class="field grow"><span>รายได้ต่อเดือน</span><input class="input" inputmode="decimal" data-input="plan-income" value="${p.income || ''}" placeholder="เช่น 30000"></label><label class="field grow"><span>อยากเก็บต่อเดือน</span><input class="input" inputmode="decimal" data-input="plan-save" value="${p.save || ''}" placeholder="0"></label></div>
+<div id="plan" aria-live="polite">${planResult()}</div>`, 'summary');
+  },
+  fixedEdit() {
+    const f = V.fx;
+    return sub(f.isNew ? 'เพิ่มรายจ่ายประจำ' : 'แก้รายจ่ายประจำ', `<label class="field"><span>รายการ</span><input class="input" maxlength="60" value="${esc(f.name)}" data-input="fx-name" placeholder="เช่น ค่าไฟ"></label>
+<div class="row" style="gap:8px;align-items:flex-start"><label class="field grow"><span>ยอดต่อเดือน (บาท)</span><input class="input" inputmode="decimal" value="${esc(f.amount)}" data-input="fx-amount" placeholder="เช่น 1800"></label><label class="field" style="width:130px"><span>จ่ายทุกวันที่</span><select class="input" data-input="fx-day"><option value="">ไม่กำหนด</option>${Array.from({ length: 31 }, (_, i) => `<option ${+f.day === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label></div>
+<div class="grid">${catsOf('จ่าย').map(c => `<button class="chip" data-act="fx-cat" data-v="${esc(c.name)}" aria-pressed="${f.cat === c.name}">${esc(c.name)}</button>`).join('')}</div>
+<label class="field"><span>ชื่อที่ขึ้นในสลิป (ไม่ใส่ก็ได้)</span><input class="input" maxlength="60" value="${esc(f.slip)}" data-input="fx-slip" placeholder="เช่น การไฟฟ้านครหลวง"></label><p class="sm mut" style="margin-top:6px">ใส่ไว้เพื่อให้ระบบติ๊กว่าจ่ายแล้วเองเมื่อสลิปเข้ามา</p>
+<button class="btn" style="margin-top:18px" data-act="fx-save">บันทึก</button>${f.isNew ? '' : '<button class="btn warn" style="margin-top:10px" data-act="fx-del">ลบรายการนี้</button>'}`, 'fixed');
   },
   settings() {
     const th = get('theme', 'auto'), L = '<b><i></i><i></i><i></i><i></i></b>', D = '<b class="d"><i></i><i></i><i></i><i></i></b>', n = catsOf('จ่าย').filter(c => c.budget).length;
@@ -371,6 +420,17 @@ const ACT = {
   'goal-in': () => openDraft({ type: 'เก็บ', goal: V.goal.id }),
   'goal-out': () => openDraft({ type: 'เก็บ', goal: V.goal.id, out: true }),
   'goal-del': () => { const g = S.goals.find(x => x.id === V.goal.id); commit({ op: 'goaldel', id: g.id }); go('savings'); toast('ลบเป้าแล้ว', [{ op: 'goal', row: g }]); },
+  'fixed-new': () => { V.fx = { isNew: true, id: uid('f'), name: '', amount: '', day: '', slip: '', cat: catsOf('จ่าย').find(c => c.name.startsWith('บิล'))?.name || catsOf('จ่าย')[0]?.name || '' }; go('fixedEdit'); },
+  'fixed-edit': d => { const f = S.fixed.find(x => x.id === d.id); V.fx = { ...f, amount: String(f.amount || ''), day: f.day || '', slip: f.slip || '' }; go('fixedEdit'); },
+  'fx-cat': d => { V.fx.cat = d.v; document.querySelectorAll('[data-act=fx-cat]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === d.v)); },
+  'fx-save': () => {
+    const f = V.fx, a = money(f.amount);
+    if (!f.name.trim()) return toast('ใส่ชื่อรายการก่อน'); if (!(a > 0)) return toast('ใส่ยอดเป็นตัวเลข');
+    commit({ op: 'fixed', row: { id: f.id, name: f.name.trim(), amount: a, day: Number(f.day) || null, cat: f.cat, slip: f.slip.trim(), order: f.order || S.fixed.length + 1 } });
+    go('fixed'); toast('บันทึกแล้ว');
+  },
+  'fx-del': () => { const f = S.fixed.find(x => x.id === V.fx.id); commit({ op: 'fixeddel', id: f.id }); go('fixed'); toast('ลบแล้ว', [{ op: 'fixed', row: f }]); },
+  'fixed-pay': d => { const f = S.fixed.find(x => x.id === d.id); openDraft({ type: 'จ่าย', name: f.name, cat: f.cat, v: String(f.amount) }); toast('ถ้าจ่ายผ่าน K PLUS รอสลิปเข้าเองได้'); },
   theme: d => { set('theme', d.v); theme(); render(); },
   connect: async () => {
     const url = $('#c-url').value.trim(), key = $('#c-key').value.trim(), msg = t => { const e = $('#c-msg'); if (e) e.textContent = t; };
@@ -448,10 +508,12 @@ document.addEventListener('input', e => {
   if (k === 'q') { V.q = v; $('#rows').innerHTML = listRows(); }
   else if (k === 'name') V.draft.name = v;
   else if (k === 'date') V.draft.date = v.replace('T', ' ').slice(0, 16);
+  else if (k?.startsWith('fx-')) V.fx[k.slice(3)] = v;
+  else if (k?.startsWith('plan-')) { readPlan(); $('#plan').innerHTML = planResult(); }
   else if (k === 'goalName') V.goal.name = v;
   else if (k === 'goalTarget') V.goal.target = v;
 });
-document.addEventListener('change', e => { if (e.target.dataset.change === 'month') { V.month = e.target.value; render(); } });
+document.addEventListener('change', e => { if (e.target.dataset.input?.startsWith('plan-')) { readPlan(); commit({ op: 'plan', plan: { ...S.plan } }); } if (e.target.dataset.change === 'month') { V.month = e.target.value; render(); } });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
   if (get('pin', null) && Date.now() - hiddenAt > 60000) { locked = true; pin = { v: '', first: '', msg: '' }; render(true); }

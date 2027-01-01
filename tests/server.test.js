@@ -153,3 +153,10 @@ test('ซ่อนรายการจากสลิปก่อนปี 2570
   // แอปส่งคำสั่งเดิมซ้ำหลังเน็ตช้า ต้องไม่เด้งกลับมา
   assert.deepEqual(s.post({ key, action: 'sync', ops: [tx('a', 'จากสลิป', '2026-12-30 10:00')] }).state.tx.map(x => x.id), ['b', 'c']);
 });
+
+test('รายจ่ายประจำ: สร้างแท็บเอง เพิ่ม ลบ และจำแผน', () => {
+  const s = makeServer(), key = s.key(), sync = (...ops) => s.post({ key, action: 'sync', ops }).state;
+  let st = sync({ op: 'fixed', row: { id: 'f1', name: 'ค่าไฟ', amount: 1800.5, day: 30, cat: 'บิลค่าน้ำไฟ', slip: '', order: 1 } }, { op: 'plan', plan: { income: 30000, save: 3000 } });
+  assert.deepEqual([st.fixed[0].name, st.fixed[0].amount, st.fixed[0].day, st.plan.income, st.plan.save], ['ค่าไฟ', 1800.5, 30, 30000, 3000]);
+  assert.equal(sync({ op: 'fixeddel', id: 'f1' }).fixed.length, 0);
+});
