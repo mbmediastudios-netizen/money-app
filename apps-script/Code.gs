@@ -21,7 +21,7 @@ var LATER = { bank: 1 }; // คอลัมน์ที่เพิ่มที�
 var WAIT = 'รอตรวจ';
 var TZ = 'Asia/Bangkok';
 var START = '2027-01-01'; // ไม่เก็บสลิปก่อนวันนี้ (1 ม.ค. 2570)
-var PARSER = '5'; // เพิ่มเลขเมื่อปรับตัวอ่านสลิป แล้วสลิปที่รอตรวจจะถูกอ่านใหม่เอง
+var PARSER = '6'; // เพิ่มเลขเมื่อปรับตัวอ่านสลิป แล้วสลิปที่รอตรวจจะถูกอ่านใหม่เอง
 
 /* ---------- ตั้งค่าครั้งแรก ---------- */
 
@@ -212,7 +212,7 @@ function addSlip_(text) {
 
 function classify_(s) {
   s.type = slipType(s, me_());
-  s.bank = s.type === 'รับ' ? s.toBank : s.fromBank; // ธนาคารฝั่งบัญชีของเรา
+  s.bank = s.fromBank + (s.toBank ? '>' + s.toBank : ''); // ผู้โอน>ผู้รับ
   var who = s.type === 'รับ' ? s.from : s.to;
   var known = read_('shop').filter(function (r) { return r.name === who && r.type === s.type; })[0];
   s.cat = s.type === 'ย้ายเงิน' ? '' : known ? known.cat : s.type === 'จ่าย' ? guessCat(who) : '';
@@ -241,11 +241,11 @@ function reread_() {
     if (!r.id || !r.text) return;
     var s = parseSlip(r.text, new Date());
     classify_(s);
-    if (r.status !== WAIT) { if (s.bank && !r.bank) put_('slip', { bank: s.bank }, byId_(r.id)); banks['t-' + r.id] = s.bank; return; }
+    if (r.status !== WAIT) { if (s.bank && r.bank !== s.bank) put_('slip', { bank: s.bank }, byId_(r.id)); banks['t-' + r.id] = s.bank; return; }
     if (s.date && s.date < START) s.status = 'ข้าม';
     put_('slip', s, byId_(r.id));
   });
-  read_('tx').forEach(function (r) { if (!r.del && !r.bank && banks[r.id]) put_('tx', { bank: banks[r.id] }, byId_(r.id)); });
+  read_('tx').forEach(function (r) { if (!r.del && banks[r.id] && r.bank !== banks[r.id]) put_('tx', { bank: banks[r.id] }, byId_(r.id)); });
   // รายการจากสลิปก่อนวันเริ่ม ซ่อนไว้ในชีต ลบคำว่า ใช่ ในช่อง ลบแล้ว เพื่อกู้คืน
   read_('tx').forEach(function (r) {
     if (r.id && !r.del && tooOld_(r)) put_('tx', { del: 'ใช่', at: now_() }, byId_(r.id));

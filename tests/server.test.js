@@ -174,9 +174,9 @@ test('เติมคอลัมน์ธนาคารให้ชีตเ�
   const s = makeServer(), key = s.key(), text = K('โอนเงินสำเร็จ', '', 'นาง ทดสอบ ก', 'ธ.ไทยพาณิชย์', '5.00 บาท\nเลขที่รายการ:\n017001170547BPP00009');
   s.post({ key, action: 'slip', text });
   const q = s.post({ key, action: 'sync' }).state.slips[0];
-  assert.equal(q.bank, 'KBANK');
-  s.post({ key, action: 'sync', ops: [{ op: 'tx', row: { id: 't-' + q.id, date: '2027-01-01 17:05', type: 'จ่าย', amount: 5, cat: '', name: 'x', goal: '', src: 'จากสลิป', ref: '', note: '' } }, { op: 'slip', id: q.id, status: 'ยืนยันแล้ว' }] });
+  assert.equal(q.bank, 'KBANK>SCB');
+  s.post({ key, action: 'sync', ops: [{ op: 'tx', row: { id: 't-' + q.id, date: '2027-01-01 17:05', type: 'จ่าย', amount: 5, cat: '', name: 'x', goal: '', src: 'จากสลิป', ref: '', note: '', bank: 'KBANK' } }, { op: 'slip', id: q.id, status: 'ยืนยันแล้ว' }] });
   s.props.PARSER = '4';
-  assert.equal(s.post({ key, action: 'sync' }).state.tx[0].bank, 'KBANK');
+  assert.equal(s.post({ key, action: 'sync' }).state.tx[0].bank, 'KBANK>SCB');
   assert.ok(s.sheets['รายการ'].g[0].includes('ธนาคาร'));
 });
