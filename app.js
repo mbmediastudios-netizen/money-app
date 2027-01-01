@@ -238,18 +238,19 @@ ${names.map(n => { const v = a[n] || 0, w = b[n] || 0, bu = budget[n], over = bu
     const m = thisMonth(), st = fixedStatus(m), p = S.plan || {}, pc = st.total ? Math.round((st.total - st.left) / st.total * 100) : 0, today = +now().slice(8, 10);
     return sub('รายจ่ายประจำเดือน', `<div class="mut" style="margin-top:12px;font-size:15px">รวมต่อเดือน</div>${big(baht(st.total))}
 ${st.rows.length ? `<div class="meter" role="img" aria-label="จ่ายแล้ว ${pc}%"><i style="width:${pc}%"></i></div><div class="row between sm mut" style="margin-top:8px"><span>${MF[+m.slice(5) - 1]} จ่ายแล้ว ${st.paid} จาก ${st.rows.length}</span><span>${st.left ? `เหลือต้องจ่าย ${num(st.left)}` : 'จ่ายครบแล้ว'}</span></div>` : ''}
-<div style="margin-top:18px">${st.rows.map(({ f, hit }) => { const late = !hit && f.day && f.day < today, soon = !hit && f.day && f.day >= today && f.day - today <= 3; return `<div class="tx"><button class="grow" style="border:0;background:none;padding:0;text-align:left;min-height:46px" data-act="fixed-edit" data-id="${esc(f.id)}"><span class="n" style="display:block">${esc(f.name)}</span><span class="xs ${late || soon ? 'over' : 'mut'}">${hit ? `จ่ายแล้ว ${shortDate(hit.date)}` : f.day ? (late ? `เลยกำหนดวันที่ ${f.day}` : f.day === today ? 'ครบกำหนดวันนี้' : `ทุกวันที่ ${f.day}`) : 'ไม่ได้กำหนดวัน'}</span></button><span class="a">${num(hit ? hit.amount : f.amount)}</span>${hit ? `<span class="in" style="width:64px;text-align:center" aria-label="จ่ายแล้ว">${svg('M5 12.5l4.5 4.5L19 7', 24, 2.4)}</span>` : `<button class="chip" style="width:64px;padding:4px" data-act="fixed-pay" data-id="${esc(f.id)}">จ่าย</button>`}</div>`; }).join('') || '<p class="empty">ใส่บิลที่จ่ายทุกเดือน เช่น ค่าไฟ ค่าเน็ต ค่าเช่า ค่าผ่อน แล้วระบบจะรวมให้</p>'}</div>
-<button class="btn ${st.rows.length ? 'line' : ''}" style="margin-top:12px" data-act="fixed-new">เพิ่มรายจ่ายประจำ</button>
+<div style="margin-top:18px">${st.rows.map(({ f, hit }) => { const late = !hit && f.day && f.day < today, soon = !hit && f.day && f.day >= today && f.day - today <= 3; return `<div class="tx"><button class="grow" style="border:0;background:none;padding:0;text-align:left;min-height:46px" data-act="fixed-edit" data-id="${esc(f.id)}"><span class="n" style="display:block">${esc(f.name)}</span><span class="xs ${late || soon ? 'over' : 'mut'}">${hit ? `จ่ายแล้ว ${shortDate(hit.date)}` : f.day ? (late ? `เลยกำหนดวันที่ ${f.day}` : f.day === today ? 'ครบกำหนดวันนี้' : `ทุกวันที่ ${f.day}`) : 'ไม่ได้กำหนดวัน'}</span></button><span class="a">${num(hit ? hit.amount : f.amount)}</span>${hit ? `<span class="in" style="width:64px;text-align:center" aria-label="จ่ายแล้ว">${svg('M5 12.5l4.5 4.5L19 7', 24, 2.4)}</span>` : `<button class="chip" style="width:64px;padding:4px" data-act="fixed-pay" data-id="${esc(f.id)}">จ่าย</button>`}</div>`; }).join('') || '<p class="empty" style="padding-bottom:12px">พิมพ์หัวข้อกับจำนวนเงินที่ต้องจ่ายทุกเดือน แล้วกดเพิ่ม</p>'}</div>
+<div class="row" style="gap:8px;margin-top:12px"><input class="input grow" id="fq-name" maxlength="60" aria-label="หัวข้อรายจ่าย" placeholder="หัวข้อ เช่น ให้พ่อ" enterkeyhint="next"><input class="input" id="fq-amount" style="width:104px" inputmode="decimal" aria-label="จำนวนเงิน" placeholder="3000"><button class="btn" style="width:72px;padding:8px" data-act="fixed-add">เพิ่ม</button></div>
+<p class="xs mut" style="margin-top:8px">แตะที่รายการเพื่อใส่วันที่จ่าย หมวด หรือชื่อในสลิป</p>
 <h2 style="margin-top:32px">คำนวณเงินใช้ต่อวัน</h2><div class="row" style="gap:8px;align-items:flex-start"><label class="field grow"><span>รายได้ต่อเดือน</span><input class="input" inputmode="decimal" data-input="plan-income" value="${p.income || ''}" placeholder="เช่น 30000"></label><label class="field grow"><span>อยากเก็บต่อเดือน</span><input class="input" inputmode="decimal" data-input="plan-save" value="${p.save || ''}" placeholder="0"></label></div>
 <div id="plan" aria-live="polite">${planResult()}</div>`, 'summary');
   },
   fixedEdit() {
     const f = V.fx;
-    return sub(f.isNew ? 'เพิ่มรายจ่ายประจำ' : 'แก้รายจ่ายประจำ', `<label class="field"><span>รายการ</span><input class="input" maxlength="60" value="${esc(f.name)}" data-input="fx-name" placeholder="เช่น ค่าไฟ"></label>
+    return sub('แก้รายจ่ายประจำ', `<label class="field"><span>รายการ</span><input class="input" maxlength="60" value="${esc(f.name)}" data-input="fx-name" placeholder="เช่น ค่าไฟ"></label>
 <div class="row" style="gap:8px;align-items:flex-start"><label class="field grow"><span>ยอดต่อเดือน (บาท)</span><input class="input" inputmode="decimal" value="${esc(f.amount)}" data-input="fx-amount" placeholder="เช่น 1800"></label><label class="field" style="width:130px"><span>จ่ายทุกวันที่</span><select class="input" data-input="fx-day"><option value="">ไม่กำหนด</option>${Array.from({ length: 31 }, (_, i) => `<option ${+f.day === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label></div>
 <div class="grid">${catsOf('จ่าย').map(c => `<button class="chip" data-act="fx-cat" data-v="${esc(c.name)}" aria-pressed="${f.cat === c.name}">${esc(c.name)}</button>`).join('')}</div>
 <label class="field"><span>ชื่อที่ขึ้นในสลิป (ไม่ใส่ก็ได้)</span><input class="input" maxlength="60" value="${esc(f.slip)}" data-input="fx-slip" placeholder="เช่น การไฟฟ้านครหลวง"></label><p class="sm mut" style="margin-top:6px">ใส่ไว้เพื่อให้ระบบติ๊กว่าจ่ายแล้วเองเมื่อสลิปเข้ามา</p>
-<button class="btn" style="margin-top:18px" data-act="fx-save">บันทึก</button>${f.isNew ? '' : '<button class="btn warn" style="margin-top:10px" data-act="fx-del">ลบรายการนี้</button>'}`, 'fixed');
+<button class="btn" style="margin-top:18px" data-act="fx-save">บันทึก</button><button class="btn warn" style="margin-top:10px" data-act="fx-del">ลบรายการนี้</button>`, 'fixed');
   },
   settings() {
     const th = get('theme', 'auto'), L = '<b><i></i><i></i><i></i><i></i></b>', D = '<b class="d"><i></i><i></i><i></i><i></i></b>', n = catsOf('จ่าย').filter(c => c.budget).length;
@@ -420,7 +421,14 @@ const ACT = {
   'goal-in': () => openDraft({ type: 'เก็บ', goal: V.goal.id }),
   'goal-out': () => openDraft({ type: 'เก็บ', goal: V.goal.id, out: true }),
   'goal-del': () => { const g = S.goals.find(x => x.id === V.goal.id); commit({ op: 'goaldel', id: g.id }); go('savings'); toast('ลบเป้าแล้ว', [{ op: 'goal', row: g }]); },
-  'fixed-new': () => { V.fx = { isNew: true, id: uid('f'), name: '', amount: '', day: '', slip: '', cat: catsOf('จ่าย').find(c => c.name.startsWith('บิล'))?.name || catsOf('จ่าย')[0]?.name || '' }; go('fixedEdit'); },
+  'fixed-add': () => {
+    const name = $('#fq-name').value.trim(), a = money($('#fq-amount').value), has = n => catsOf('จ่าย').find(c => c.name === n)?.name;
+    if (!name) { $('#fq-name').focus(); return toast('ใส่หัวข้อก่อน'); }
+    if (!(a > 0)) { $('#fq-amount').focus(); return toast('ใส่จำนวนเงินเป็นตัวเลข'); }
+    const cat = (/ค่าไฟ|ค่าน้ำ|เน็ต|โทรศัพท์|มือถือ/.test(name) && has('บิลค่าน้ำไฟ')) || (/ค่าเช่า|ผ่อนบ้าน|คอนโด/.test(name) && has('ที่พัก')) || has('อื่น ๆ') || catsOf('จ่าย')[0]?.name || '';
+    commit({ op: 'fixed', row: { id: uid('f'), name, amount: a, day: null, cat, slip: '', order: S.fixed.length + 1 } });
+    document.activeElement?.blur?.(); render(); $('#fq-name').focus({ preventScroll: true });
+  },
   'fixed-edit': d => { const f = S.fixed.find(x => x.id === d.id); V.fx = { ...f, amount: String(f.amount || ''), day: f.day || '', slip: f.slip || '' }; go('fixedEdit'); },
   'fx-cat': d => { V.fx.cat = d.v; document.querySelectorAll('[data-act=fx-cat]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === d.v)); },
   'fx-save': () => {
@@ -514,6 +522,10 @@ document.addEventListener('input', e => {
   else if (k === 'goalTarget') V.goal.target = v;
 });
 document.addEventListener('change', e => { if (e.target.dataset.input?.startsWith('plan-')) { readPlan(); commit({ op: 'plan', plan: { ...S.plan } }); } if (e.target.dataset.change === 'month') { V.month = e.target.value; render(); } });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || e.isComposing) return;
+  if (e.target.id === 'fq-name') $('#fq-amount').focus(); else if (e.target.id === 'fq-amount') ACT['fixed-add']();
+});
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
   if (get('pin', null) && Date.now() - hiddenAt > 60000) { locked = true; pin = { v: '', first: '', msg: '' }; render(true); }
