@@ -45,7 +45,7 @@ function doGet() {
 
 function doPost(e) {
   var req;
-  try { req = JSON.parse(e.postData.contents); } catch (err) { return json_({ ok: false, error: 'bad_request' }); }
+  try { req = tidy_(JSON.parse(e.postData.contents)); } catch (err) { return json_({ ok: false, error: 'bad_request' }); }
   var key = PropertiesService.getScriptProperties().getProperty('KEY');
   if (!key || !req || req.key !== key) return json_({ ok: false, error: 'bad_key' });
   var lock = LockService.getScriptLock();
@@ -64,6 +64,15 @@ function doPost(e) {
     SpreadsheetApp.flush();
     lock.releaseLock();
   }
+}
+
+/** คีย์บอร์ดมือถือชอบเติมเว้นวรรคหรือตัวพิมพ์ใหญ่ให้ช่องในคำสั่งลัด */
+function tidy_(o) {
+  var r = {};
+  Object.keys(o || {}).forEach(function (k) { r[k.trim().toLowerCase()] = o[k]; });
+  if (typeof r.key === 'string') r.key = r.key.trim();
+  if (typeof r.action === 'string') r.action = r.action.trim().toLowerCase();
+  return r;
 }
 
 function json_(o) {

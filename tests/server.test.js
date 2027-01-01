@@ -101,3 +101,9 @@ test('เพิ่ม แก้ ลบ กู้คืน และส่งซ�
   assert.equal(st.cats.find(c => c.name === 'อาหาร').budget, 6000);
   assert.equal(sync({ op: 'goaldel', id: 'g1' }).goals.length, 0);
 });
+
+test('ช่องในคำสั่งลัดมีเว้นวรรคหรือตัวพิมพ์ใหญ่ก็ใช้ได้', () => {
+  const s = makeServer();
+  assert.equal(s.post({ 'Key ': s.key() + '\n', 'action ': 'Slip ', 'Text ': A }).result, 'added');
+  assert.equal(s.post({ key: 'x ', action: 'slip', text: A }).error, 'bad_key');
+});
