@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.4';
+const VERSION = '1.5';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -174,15 +174,19 @@ const monthPick = () => `<label class="month">${monthName(V.month)}${svg(I.down,
 const big = s => `<div class="big ${s.length > 13 ? 's' : s.length > 9 ? 'm' : ''}">${s}</div>`;
 const amt = t => t.type === 'รับ' ? '+' + num(t.amount) : t.type === 'จ่าย' ? '−' + num(t.amount) : (t.amount < 0 ? '−' : '') + num(t.amount);
 // ป้ายธนาคาร วาดจากสีกับชื่อย่อ ไม่มีไฟล์รูป
-const BANKS = { KBANK: ['#12802B', 'กสิกรไทย'], SCB: ['#4E2E7F', 'ไทยพาณิชย์'], BBL: ['#1E4598', 'กรุงเทพ'], KTB: ['#0A6F9E', 'กรุงไทย'], BAY: ['#FEC43B', 'กรุงศรี', '#3B2F2F'], TTB: ['#0A3D91', 'ทีทีบี'], GSB: ['#C2177A', 'ออมสิน'], BAAC: ['#3F6B1E', 'ธ.ก.ส.'], GHB: ['#B04A00', 'ธอส.'], UOB: ['#0B3979', 'ยูโอบี'], CIMB: ['#9E1B1E', 'ซีไอเอ็มบี'], KKP: ['#5A4B81', 'เกียรตินาคินภัทร'], LHB: ['#5B6670', 'แลนด์ แอนด์ เฮ้าส์'], TISCO: ['#1F4E8C', 'ทิสโก้'], PROMPTPAY: ['#113566', '', '#fff', 'พร้อมเพย์'] };
+const BANKS = { KBANK: ['#12802B', 'กสิกรไทย'], SCB: ['#4E2E7F', 'ไทยพาณิชย์'], BBL: ['#1E4598', 'กรุงเทพ'], KTB: ['#0A6F9E', 'กรุงไทย'], BAY: ['#FEC43B', 'กรุงศรี', '#3B2F2F'], TTB: ['#0A3D91', 'ทีทีบี'], GSB: ['#C2177A', 'ออมสิน'], BAAC: ['#3F6B1E', 'ธ.ก.ส.'], GHB: ['#B04A00', 'ธอส.'], UOB: ['#0B3979', 'ยูโอบี'], CIMB: ['#9E1B1E', 'ซีไอเอ็มบี'], KKP: ['#5A4B81', 'เกียรตินาคินภัทร'], LHB: ['#5B6670', 'แลนด์ แอนด์ เฮ้าส์'], TISCO: ['#1F4E8C', 'ทิสโก้'], PROMPTPAY: ['#113566', '', '#fff', 'พร้อมเพย์'], SEVEN: ['#B23A0E', '', '#fff', '7-11'] };
+// ร้านที่มีป้ายของตัวเอง ดูจากชื่อร้าน ใช้เมื่อสลิปไม่บอกธนาคารผู้รับ
+const SHOPS = [[/(^|\D)7-11(\D|$)|7-?eleven|เซเว่น|counter service/i, 'SEVEN']];
 const bankOne = b => BANKS[b] ? `<span class="bank" role="img" aria-label="${BANKS[b][3] || 'ธนาคาร' + BANKS[b][1]}" style="background:${BANKS[b][0]};color:${BANKS[b][2] || '#fff'}">${BANKS[b][3] || b}</span>` : '';
-const bankTag = v => { // 'ผู้โอน>ผู้รับ'
-  const [a, b] = String(v || '').split('>').map(bankOne);
-  return a || b ? `<span class="banks">${a}${b ? `<span role="img" aria-label="ไปยัง">→</span>${b}` : ''}</span>` : '';
+const bankTag = (v, type, name) => { // v = 'ผู้โอน>ผู้รับ'
+  let [x, y] = String(v || '').split('>');
+  if (!y && type === 'จ่าย') y = SHOPS.find(s => s[0].test(name || ''))?.[1];
+  const a = bankOne(x), b = bankOne(y);
+  return a || b ? `<span class="banks">${a}${a && b ? '<span role="img" aria-label="ไปยัง">→</span>' : ''}${b}</span>` : '';
 };
 function txRow(t, withDate) {
   const label = t.type === 'เก็บ' ? (t.amount < 0 ? 'ถอนจากเงินเก็บ' : 'เงินเก็บ') : t.type === 'ย้ายเงิน' ? 'ย้ายเงิน' : t.cat;
-  return `<button class="tx" data-act="edit" data-id="${esc(t.id)}"><span class="grow"><span class="n" style="display:block">${esc(t.name || t.cat || t.type)}</span><span class="xs mut">${bankTag(t.bank)}${[label, withDate ? shortDate(t.date) : t.date.slice(11), t.bank ? '' : t.src].filter(Boolean).map(esc).join(' · ')}</span></span><span class="a ${t.type === 'รับ' ? 'in' : ''}">${amt(t)}</span></button>`;
+  return `<button class="tx" data-act="edit" data-id="${esc(t.id)}"><span class="grow"><span class="n" style="display:block">${esc(t.name || t.cat || t.type)}</span><span class="xs mut">${bankTag(t.bank, t.type, t.name)}${[label, withDate ? shortDate(t.date) : t.date.slice(11), t.bank ? '' : t.src].filter(Boolean).map(esc).join(' · ')}</span></span><span class="a ${t.type === 'รับ' ? 'in' : ''}">${amt(t)}</span></button>`;
 }
 const newest = (a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id);
 function notice() {
@@ -215,7 +219,7 @@ ${rows.map(r => txRow(r, true)).join('') || '<p class="empty">ยังไม่
     return sub('สลิปรอตรวจ', `<p class="sm mut" style="margin-top:6px">รายการเหล่านี้ยังไม่นับรวมในยอด</p>${q.map(s => {
       const d = slipDraft(s), ready = slipReady(d);
       return `<section class="card"><div class="row between" style="align-items:baseline"><h2 style="overflow-wrap:anywhere">${esc(d.name || 'ไม่พบชื่อ')}</h2><span class="${d.type === 'รับ' ? 'in' : ''}" style="font-size:24px;font-weight:600;white-space:nowrap">${d.amount ? amt(d) : 'ไม่พบยอด'}</span></div>
-<div class="xs mut">${bankTag(s.bank)}${s.date ? `${shortDate(s.date)} ${s.date.slice(11)} น.` : 'ไม่พบวันที่ จะใช้วันเวลาปัจจุบัน'}</div>
+<div class="xs mut">${bankTag(s.bank, d.type, d.name)}${s.date ? `${shortDate(s.date)} ${s.date.slice(11)} น.` : 'ไม่พบวันที่ จะใช้วันเวลาปัจจุบัน'}</div>
 <div class="sm" style="margin-top:8px"><b style="font-weight:600">${esc(d.type === 'ย้ายเงิน' ? 'ย้ายเงิน' : d.cat)}</b> <span class="mut">${d.type === 'ย้ายเงิน' ? 'โอนระหว่างบัญชีคุณ ไม่นับเป็นรายจ่าย' : s.cat ? 'ระบบเลือกให้ แตะแก้ไขถ้าไม่ตรง' : d.type === 'รับ' ? 'เงินเข้าบัญชีคุณ' : 'ยังไม่รู้จักร้านนี้'}</span></div>
 <div class="row" style="margin-top:12px;gap:8px">${ready ? `<button class="btn grow" data-act="slip-ok" data-id="${esc(s.id)}">ยืนยัน</button>` : ''}<button class="btn line ${ready ? '' : 'grow'}" style="${ready ? 'width:88px' : ''}" data-act="slip-edit" data-id="${esc(s.id)}">แก้ไข</button><button class="btn line" style="width:80px" data-act="slip-skip" data-id="${esc(s.id)}">ข้าม</button></div></section>`;
     }).join('')}${q.filter(s => slipReady(slipDraft(s))).length > 1 ? '<button class="plain" style="width:100%;margin-top:14px;font-weight:600" data-act="slip-all">ยืนยันทั้งหมด</button>' : ''}`);
