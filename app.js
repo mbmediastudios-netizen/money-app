@@ -1,6 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
+const VERSION = '1.1';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -101,10 +102,19 @@ async function pull(quiet) {
   if (r.ok && (queue.length || sync.again)) pull();
 }
 /* อัปเดตเองระหว่างเปิดแอป: ถี่ช่วง 3 นาทีแรกเพราะสลิปทยอยเข้าตอนชาร์จ */
+let swReg = null, hasNew = false, asked = false, checkedAt = 0;
+function checkVersion() {
+  if (!swReg || hasNew) return;
+  checkedAt = Date.now(); swReg.update().catch(() => {});
+  swReg.active?.postMessage('check');
+}
+// แถบค้างไว้จนกว่าจะกด ไม่หายไปเอง
+function foundNew() { hasNew = true; $('#new').hidden = false; }
 let openedAt = Date.now();
 function wake() {
   if (document.hidden || locked) return;
   openedAt = Date.now();
+  if (Date.now() - checkedAt > 30000) checkVersion();
   // iPhone พักแอปไว้กลางคัน คำขอเดิมอาจค้าง ให้เริ่มใหม่
   if (sync.busy && Date.now() - sync.start > 4000) { sync.run++; sync.busy = false; }
   if (!sync.busy && Date.now() - sync.at > 1500) pull();
@@ -262,7 +272,8 @@ ${st.rows.length ? `<div class="meter" role="img" aria-label="จ่ายแล
     const st = !get('url', '') ? 'ยังไม่ได้เชื่อม' : sync.error ? esc(sync.error) : queue.length ? `รอส่ง ${queue.length} รายการ` : 'เชื่อมแล้ว';
     return sub('ตั้งค่า', `<h2 style="margin-top:20px">หน้าจอ</h2><div class="themes">${t('light', 'สว่าง', L)}${t('dark', 'มืด', D)}${t('auto', 'ตามเครื่อง', L + D.replace('"d"', '"d half"'))}</div>
 <h2 style="margin:30px 0 10px">ข้อมูล</h2>${r('connect', 'Google Drive', st)}${r('guide', 'อ่านสลิปตอนชาร์จ', 'วิธีตั้งคำสั่งลัดบน iPhone')}${r('me', 'ชื่อบัญชีของฉัน', S.me.length ? esc(S.me.join(', ')) : 'ใช้แยกเงินเข้า เงินออก และการย้ายเงิน')}${r('budget', 'งบและหมวด', n ? `ตั้งงบไว้ ${n} หมวด` : 'ยังไม่ได้ตั้งงบ')}
-<h2 style="margin:30px 0 10px">ความปลอดภัย</h2>${get('pin', null) ? `<button class="set" data-act="pin-off"><span class="grow">ปิด PIN<small>ตอนนี้ต้องใส่ PIN ทุกครั้งที่เปิดแอป</small></span></button>` : `<button class="set" data-act="pin-on"><span class="grow">ตั้ง PIN<small>ขอ PIN 4 หลักทุกครั้งที่เปิดแอป</small></span>${svg(I.next, 18, 2)}</button>`}`);
+<h2 style="margin:30px 0 10px">ความปลอดภัย</h2>${get('pin', null) ? `<button class="set" data-act="pin-off"><span class="grow">ปิด PIN<small>ตอนนี้ต้องใส่ PIN ทุกครั้งที่เปิดแอป</small></span></button>` : `<button class="set" data-act="pin-on"><span class="grow">ตั้ง PIN<small>ขอ PIN 4 หลักทุกครั้งที่เปิดแอป</small></span>${svg(I.next, 18, 2)}</button>`}
+<h2 style="margin:30px 0 10px">แอป</h2><button class="set" data-act="check-version"><span class="grow">ตรวจหาเวอร์ชันใหม่<small>เวอร์ชัน ${VERSION}</small></span>${svg(I.sync, 20, 2)}</button>`);
   },
   connect() {
     const on = !!get('url', '');
@@ -382,8 +393,8 @@ function go(page) { if (page === 'home' || page === 'savings') V.q = ''; V.page 
 let toastT;
 function toast(msg, undo, act) {
   const el = $('#toast'); clearTimeout(toastT);
-  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-act="undo">เลิกทำ</button>' : act ? `<button data-act="${act}">${act === 'reload' ? 'อัปเดต' : 'เปิดกลับ'}</button>` : ''}`;
-  el.undo = undo; el.className = 'on'; toastT = setTimeout(() => { el.className = ''; el.undo = null; }, act === 'reload' ? 15000 : act ? 6000 : undo ? 6000 : 2600);
+  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-act="undo">เลิกทำ</button>' : act ? `<button data-act="${act}">เปิดกลับ</button>` : ''}`;
+  el.undo = undo; el.className = 'on'; toastT = setTimeout(() => { el.className = ''; el.undo = null; }, act ? 6000 : undo ? 6000 : 2600);
 }
 const money = s => { s = String(s).replace(/[,\s฿]/g, ''); return s === '' ? null : /^\d+(\.\d{1,2})?$/.test(s) ? Number(s) : NaN; };
 
@@ -405,6 +416,7 @@ const ACT = {
   filter: d => { V.f = d.v; render(); },
   refresh: () => pull(),
   reload: () => location.reload(),
+  'check-version': () => { if (hasNew) return location.reload(); if (!swReg?.active) return toast('ปิดแอปแล้วเปิดใหม่เพื่อรับเวอร์ชันล่าสุด'); asked = true; toast('กำลังตรวจหาเวอร์ชันใหม่'); checkVersion(); },
   reopen: () => { $('#toast').className = ''; V.draft = closed; V.page = 'add'; render(true); },
   retry: () => { toast('กำลังลองใหม่'); pull(); },
   'slip-ok': d => confirmSlips(S.slips.filter(s => s.id === d.id)),
@@ -477,7 +489,7 @@ function wipe() { ['url', 'key', 'cache', 'queue'].forEach(del); S = blank(); qu
 
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act],[data-go]');
-  if (!b || (locked && !/^pin/.test(b.dataset.act || ''))) return;
+  if (!b || (locked && !/^pin|^reload/.test(b.dataset.act || ''))) return;
   if (b.dataset.go) {
     // จำว่าเปิดมาจากหน้าไหน ปิดแล้วจะได้กลับไปหน้านั้น
     if (!b.classList.contains('back')) cameFrom[b.dataset.go] = V.page;
@@ -543,8 +555,14 @@ addEventListener('focus', wake);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', theme);
 addEventListener('online', () => { if (!locked) pull(); });
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1')) {
-  navigator.serviceWorker.register('sw.js');
-  navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'new-version') toast('มีเวอร์ชันใหม่', null, 'reload'); });
+  const sw = navigator.serviceWorker, had = !!sw.controller;
+  sw.register('sw.js').then(r => { swReg = r; setTimeout(checkVersion, 2500); });
+  sw.addEventListener('message', e => {
+    if (e.data === 'new-version') foundNew();
+    if (asked) { asked = false; if (e.data === 'same') toast(`เป็นเวอร์ชันล่าสุดแล้ว (${VERSION})`); if (e.data === 'failed') toast('ตรวจไม่ได้ ลองใหม่เมื่อต่อเน็ต'); }
+  });
+  sw.addEventListener('controllerchange', () => { if (had) foundNew(); });
+  setInterval(() => { if (!document.hidden) checkVersion(); }, 300000);
 }
 // โหลดฟอนต์ทีหลัง ไม่ให้หน้าจอรอ
 document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600;700&display=swap' }));

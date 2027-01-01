@@ -104,3 +104,6 @@ nav [aria-current] { color: var(--main); font-weight: 700; }
 nav .add { width: 54px; height: 54px; justify-self: center; border-radius: 18px; background: var(--spend); color: #14253B; }
 #toast { position: fixed; z-index: 3; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom) + 100px); max-width: 448px; margin: 0 auto; display: none; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 4px 16px; border-radius: 16px; background: var(--ink); color: var(--bg); font-weight: 500; }
 #toast.on { display: flex; } #toast button { min-height: 44px; border: 0; background: none; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+#new { position: fixed; z-index: 3; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom) + 84px); max-width: 448px; margin: 0 auto; min-height: 52px; padding: 4px 16px; border: 0; border-radius: 16px; background: var(--spend); color: #14253B; display: flex; align-items: center; justify-content: space-between; font-weight: 500; }
+#new b { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+#new:not([hidden]) ~ #toast { bottom: calc(env(safe-area-inset-bottom) + 148px); }

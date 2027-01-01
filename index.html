@@ -26,6 +26,7 @@ html,body{margin:0;background:#F4F6F8;color:#14253B}
 @keyframes go{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
 @media (prefers-color-scheme:dark){html,body{background:#0E1620;color:#EAF0F6}#splash i{background:#2A3A4A}}
 @media (prefers-reduced-motion:reduce){#splash i::after{animation:none;width:100%}}
+#new[hidden]{display:none}
 </style>
 <script src="app.js" defer></script>
 </head>
@@ -33,6 +34,7 @@ html,body{margin:0;background:#F4F6F8;color:#14253B}
 <div id="load" aria-hidden="true"></div>
 <main id="app"><div id="splash" role="status"><img src="icons/icon-192.png" alt=""><i aria-hidden="true"></i>กำลังเปิดแอป</div></main>
 <link rel="stylesheet" href="style.css">
+<button id="new" data-act="reload" hidden><span>มีเวอร์ชันใหม่</span><b>อัปเดต</b></button>
 <div id="toast" role="status" aria-live="polite"></div>
 <noscript>แอปนี้ต้องเปิดใช้ JavaScript</noscript>
 </body>
