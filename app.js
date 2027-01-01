@@ -68,13 +68,20 @@ const errText = r => ERR[r.error] || r.message || 'เชื่อมต่อ�
 const LIVE = ['home', 'slips', 'list', 'savings', 'summary', 'settings'];
 // ไม่วาดทับหน้าที่กำลังพิมพ์อยู่
 const canDraw = () => !locked && LIVE.includes(V.page) && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName);
-const spin = () => $('#sync')?.classList.toggle('spin', sync.busy);
-async function pull() {
+// แสดงสถานะเฉพาะตอนเปิดแอปหรือสั่งเอง รอบที่เช็กเบื้องหลังทำเงียบ ๆ
+const showing = () => sync.busy && !sync.quiet;
+const status = () => !get('url', '') ? '' : showing() ? 'กำลังดึงข้อมูลล่าสุด' : sync.at && !sync.error ? `อัปเดตแล้ว ${now().slice(11)}` : '';
+function spin() {
+  $('#sync')?.classList.toggle('spin', showing());
+  $('#load').className = showing() ? 'on' : '';
+  const e = $('#status'); if (e) e.textContent = status();
+}
+async function pull(quiet) {
   const url = get('url', ''), key = get('key', '');
   if (!url || !key) return;
-  if (sync.busy) { sync.again = true; return; }
+  if (sync.busy) { sync.again = true; if (!quiet) { sync.quiet = false; spin(); } return; }
   const run = ++sync.run, ops = queue.slice(0, 40), before = JSON.stringify(S) + sync.error + queue.length;
-  sync.busy = true; sync.again = false; sync.start = Date.now(); spin();
+  sync.busy = true; sync.quiet = !!quiet; sync.again = false; sync.start = Date.now(); spin();
   let r;
   try { r = await call(url, { key, action: 'sync', ops }); } catch { r = { ok: false, error: 'offline' }; }
   if (run !== sync.run) return; // มีรอบใหม่กว่าทำงานแทนแล้ว
@@ -102,7 +109,7 @@ function wake() {
 setInterval(() => {
   if (document.hidden || locked || sync.busy || !canDraw()) return;
   const gap = Date.now() - openedAt < 180000 ? 6000 : 30000;
-  if (Date.now() - sync.at > gap) pull();
+  if (Date.now() - sync.at > gap) pull(true);
 }, 2000);
 
 /* ---------- คำนวณ ---------- */
@@ -138,8 +145,8 @@ const PAGES = {
   home() {
     const t = totals(V.month), base = Math.max(t.inn, t.out + Math.max(t.save, 0)), rows = inMonth(V.month).sort(newest).slice(0, 5);
     const seg = (v, c) => v > 0 ? `<i style="flex:${v} 1 0;background:var(--${c})"></i>` : '';
-    return tabPage(`<div class="row between">${monthPick()}<span class="grow"></span>${get('url', '') ? `<button class="icon ${sync.busy ? 'spin' : ''}" id="sync" data-act="refresh" aria-label="อัปเดตข้อมูล">${svg(I.sync)}</button>` : ''}<button class="icon" style="margin-right:-10px" data-go="settings" aria-label="ตั้งค่า">${svg(I.gear)}</button></div>
-<h1 class="mut" style="font-size:15px;font-weight:400;margin-top:8px">${t.left < 0 ? 'ใช้เกินรายรับ' : 'เงินที่ใช้ได้'}</h1>${big(baht(t.left))}
+    return tabPage(`<div class="row between">${monthPick()}<span class="grow"></span>${get('url', '') ? `<button class="icon ${showing() ? 'spin' : ''}" id="sync" data-act="refresh" aria-label="อัปเดตข้อมูล">${svg(I.sync)}</button>` : ''}<button class="icon" style="margin-right:-10px" data-go="settings" aria-label="ตั้งค่า">${svg(I.gear)}</button></div>
+<div class="row between" style="margin-top:8px"><h1 class="mut" style="font-size:15px;font-weight:400">${t.left < 0 ? 'ใช้เกินรายรับ' : 'เงินที่ใช้ได้'}</h1><span id="status" class="xs mut" role="status">${status()}</span></div>${big(baht(t.left))}
 <div class="bar" role="img" aria-label="รายรับ ${num(t.inn)} ใช้ไป ${num(t.out)} เก็บ ${num(t.save)}">${base ? seg(t.out, 'spend') + seg(t.save, 'main') + seg(Math.max(t.left, 0), 'rest') : ''}</div>
 <div class="three"><div><span class="xs mut">รายรับ</span><b>${num(t.inn)}</b></div><div><span class="xs over">ใช้ไป</span><b>${num(t.out)}</b></div><div><span class="xs">เก็บ</span><b>${t.save < 0 ? '−' : ''}${num(t.save)}</b></div></div>
 ${S.slips.length ? `<button class="banner" data-go="slips">${svg(I.slip)}<span class="grow">สลิปรอตรวจ ${S.slips.length} ใบ</span><span>ตรวจเลย</span></button>` : ''}${notice()}
@@ -318,12 +325,12 @@ function render(top) {
   $('#app').innerHTML = locked || V.page === 'pin' ? pinPage() : PAGES[V.page]();
   if (top) scrollTo(0, 0);
 }
-function go(page) { if (page === 'home' || page === 'savings') V.q = ''; V.page = page; render(true); if (LIVE.includes(page) && Date.now() - sync.at > 3000) pull(); }
+function go(page) { if (page === 'home' || page === 'savings') V.q = ''; V.page = page; render(true); if (LIVE.includes(page) && Date.now() - sync.at > 3000) pull(true); }
 let toastT;
-function toast(msg, undo) {
+function toast(msg, undo, act) {
   const el = $('#toast'); clearTimeout(toastT);
-  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-act="undo">เลิกทำ</button>' : ''}`;
-  el.undo = undo; el.className = 'on'; toastT = setTimeout(() => { el.className = ''; el.undo = null; }, undo ? 6000 : 2600);
+  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-act="undo">เลิกทำ</button>' : act ? '<button data-act="reload">อัปเดต</button>' : ''}`;
+  el.undo = undo; el.className = 'on'; toastT = setTimeout(() => { el.className = ''; el.undo = null; }, act ? 15000 : undo ? 6000 : 2600);
 }
 const money = s => { s = String(s).replace(/[,\s฿]/g, ''); return s === '' ? null : /^\d+(\.\d{1,2})?$/.test(s) ? Number(s) : NaN; };
 
@@ -344,6 +351,7 @@ const ACT = {
   undo: () => { const u = $('#toast').undo; $('#toast').className = ''; if (u) { commit(...u); render(); } },
   filter: d => { V.f = d.v; render(); },
   refresh: () => pull(),
+  reload: () => location.reload(),
   retry: () => { toast('กำลังลองใหม่'); pull(); },
   'slip-ok': d => confirmSlips(S.slips.filter(s => s.id === d.id)),
   'slip-all': () => confirmSlips(S.slips.filter(s => slipReady(slipDraft(s)))),
@@ -418,7 +426,12 @@ addEventListener('pageshow', wake);
 addEventListener('focus', wake);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', theme);
 addEventListener('online', () => { if (!locked) pull(); });
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1')) {
+  navigator.serviceWorker.register('sw.js');
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'new-version') toast('มีเวอร์ชันใหม่', null, 'reload'); });
+}
+// โหลดฟอนต์ทีหลัง ไม่ให้หน้าจอรอ
+document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600;700&display=swap' }));
 
 if (get('key', '')) navigator.storage?.persist?.().catch(() => {}); // ขอให้เครื่องไม่ล้างรหัสและสำเนาข้อมูลเอง
 theme(); render(); if (!locked) pull();

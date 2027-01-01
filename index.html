@@ -11,17 +11,28 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="เงินของฉัน">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#F4F6F8">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="style.css">
+<style>
+html,body{margin:0;background:#F4F6F8;color:#14253B}
+#splash{height:100vh;height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;font:500 16px -apple-system,"Sukhumvit Set",sans-serif}
+#splash img{width:84px;height:84px;border-radius:20px}
+#splash i{display:block;width:150px;height:6px;border-radius:3px;background:#D5DFE9;overflow:hidden}
+#splash i::after{content:"";display:block;width:40%;height:100%;border-radius:3px;background:#E8793A;animation:go 1.1s ease-in-out infinite}
+@keyframes go{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+@media (prefers-color-scheme:dark){html,body{background:#0E1620;color:#EAF0F6}#splash i{background:#2A3A4A}}
+@media (prefers-reduced-motion:reduce){#splash i::after{animation:none;width:100%}}
+</style>
 <script src="app.js" defer></script>
 </head>
 <body>
-<main id="app"></main>
+<div id="load" aria-hidden="true"></div>
+<main id="app"><div id="splash" role="status"><img src="icons/icon-192.png" alt=""><i aria-hidden="true"></i>กำลังเปิดแอป</div></main>
+<link rel="stylesheet" href="style.css">
 <div id="toast" role="status" aria-live="polite"></div>
 <noscript>แอปนี้ต้องเปิดใช้ JavaScript</noscript>
 </body>
