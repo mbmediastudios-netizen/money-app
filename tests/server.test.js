@@ -150,4 +150,6 @@ test('ซ่อนรายการจากสลิปก่อนปี 2570
   s.post({ key, action: 'sync', ops: [tx('a', 'จากสลิป', '2026-12-30 10:00'), tx('b', 'จดเอง', '2026-12-30 10:00'), tx('c', 'จากสลิป', '2027-01-01 10:00')] });
   s.props.PARSER = '2';
   assert.deepEqual(s.post({ key, action: 'sync' }).state.tx.map(x => x.id), ['b', 'c']);
+  // แอปส่งคำสั่งเดิมซ้ำหลังเน็ตช้า ต้องไม่เด้งกลับมา
+  assert.deepEqual(s.post({ key, action: 'sync', ops: [tx('a', 'จากสลิป', '2026-12-30 10:00')] }).state.tx.map(x => x.id), ['b', 'c']);
 });

@@ -19,7 +19,7 @@ var NUM_COLS = { amount: 1, target: 1, budget: 1, order: 1 };
 var WAIT = 'รอตรวจ';
 var TZ = 'Asia/Bangkok';
 var START = '2027-01-01'; // ไม่เก็บสลิปก่อนวันนี้ (1 ม.ค. 2570)
-var PARSER = '3'; // เพิ่มเลขเมื่อปรับตัวอ่านสลิป แล้วสลิปที่รอตรวจจะถูกอ่านใหม่เอง
+var PARSER = '4'; // เพิ่มเลขเมื่อปรับตัวอ่านสลิป แล้วสลิปที่รอตรวจจะถูกอ่านใหม่เอง
 
 /* ---------- ตั้งค่าครั้งแรก ---------- */
 
@@ -119,32 +119,34 @@ function put_(k, row, match) {
   var o = open_(k), found = read_(k).filter(match)[0];
   var r = found ? found._row : Math.max(o.sh.getLastRow(), 1) + 1;
   if (r > o.sh.getMaxRows()) o.sh.insertRowsAfter(o.sh.getMaxRows(), 50);
+  var range = o.sh.getRange(r, 1, 1, o.width), vals = range.getValues(), fmts = range.getNumberFormats();
   Object.keys(o.at).forEach(function (c) {
+    var k = o.at[c], v = row[c];
+    fmts[0][k] = c === 'order' ? '0' : NUM_COLS[c] ? '#,##0.00' : DATE_COLS[c] ? 'yyyy-mm-dd hh:mm' : '@';
     if (!(c in row)) return;
-    var v = row[c], fmt = '@';
-    if (NUM_COLS[c]) {
-      fmt = c === 'order' ? '0' : '#,##0.00';
-      v = v === null || v === '' || !isFinite(v) ? '' : Number(v);
-    } else if (DATE_COLS[c]) {
-      fmt = 'yyyy-mm-dd hh:mm';
-      v = /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(v) ? Utilities.parseDate(v, o.tz, 'yyyy-MM-dd HH:mm') : '';
-    } else {
+    if (NUM_COLS[c]) v = v === null || v === '' || !isFinite(v) ? '' : Number(v);
+    else if (DATE_COLS[c]) v = /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(v) ? Utilities.parseDate(v, o.tz, 'yyyy-MM-dd HH:mm') : '';
+    else {
       v = String(v === null || v === undefined ? '' : v).slice(0, 4000);
       if (/^[=+]/.test(v)) v = ' ' + v; // กันไม่ให้ข้อความกลายเป็นสูตร
     }
-    o.sh.getRange(r, o.at[c] + 1).setNumberFormat(fmt).setValue(v);
+    vals[0][k] = v;
   });
+  range.setNumberFormats(fmts).setValues(vals); // เขียนทั้งแถวครั้งเดียว เร็วกว่าเขียนทีละช่อง
 }
 
 function now_() {
   return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
 }
 
+/** รายการจากสลิปก่อนวันเริ่ม ต้องซ่อนไว้แม้แอปจะส่งซ้ำมาอีก */
+function tooOld_(t) { return t.src === 'จากสลิป' && !!t.date && t.date < START; }
+
 function byId_(id) { return function (r) { return r.id === id; }; }
 
 function applyOp_(op) {
   var w = op.row || {};
-  if (op.op === 'tx' && w.id) { w.at = now_(); w.del = ''; put_('tx', w, byId_(w.id)); }
+  if (op.op === 'tx' && w.id) { w.at = now_(); w.del = tooOld_(w) ? 'ใช่' : ''; put_('tx', w, byId_(w.id)); }
   else if (op.op === 'txdel' && op.id) { if (read_('tx').some(byId_(op.id))) put_('tx', { del: 'ใช่', at: now_() }, byId_(op.id)); }
   else if (op.op === 'slip' && op.id) { if (read_('slip').some(byId_(op.id))) put_('slip', { status: op.status }, byId_(op.id)); }
   else if (op.op === 'goal' && w.id) { w.closed = ''; put_('goal', w, byId_(w.id)); }
@@ -223,7 +225,7 @@ function reread_() {
   });
   // รายการจากสลิปก่อนวันเริ่ม ซ่อนไว้ในชีต ลบคำว่า ใช่ ในช่อง ลบแล้ว เพื่อกู้คืน
   read_('tx').forEach(function (r) {
-    if (r.id && !r.del && r.src === 'จากสลิป' && r.date && r.date < START) put_('tx', { del: 'ใช่', at: now_() }, byId_(r.id));
+    if (r.id && !r.del && tooOld_(r)) put_('tx', { del: 'ใช่', at: now_() }, byId_(r.id));
   });
 }
 

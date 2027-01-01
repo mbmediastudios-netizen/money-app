@@ -17,6 +17,9 @@ function makeServer() {
       getRange: (r, c, nr = 1, nc = 1) => ({
         getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => (g[r - 1 + i] || [])[c - 1 + j] ?? '')),
         setNumberFormat() { return this; },
+        getNumberFormats: () => Array.from({ length: nr }, () => Array(nc).fill('General')),
+        setNumberFormats() { return this; },
+        setValues(v) { while (g.length < r + nr - 1) g.push(Array(h.length).fill('')); v.forEach((x, i) => x.forEach((y, j) => { g[r - 1 + i][c - 1 + j] = y; })); return this; },
         setValue(v) { while (g.length < r) g.push(Array(h.length).fill('')); g[r - 1][c - 1] = v; return this; }
       })
     };
