@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.3';
+const VERSION = '1.4';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -174,8 +174,8 @@ const monthPick = () => `<label class="month">${monthName(V.month)}${svg(I.down,
 const big = s => `<div class="big ${s.length > 13 ? 's' : s.length > 9 ? 'm' : ''}">${s}</div>`;
 const amt = t => t.type === 'รับ' ? '+' + num(t.amount) : t.type === 'จ่าย' ? '−' + num(t.amount) : (t.amount < 0 ? '−' : '') + num(t.amount);
 // ป้ายธนาคาร วาดจากสีกับชื่อย่อ ไม่มีไฟล์รูป
-const BANKS = { KBANK: ['#12802B', 'กสิกรไทย'], SCB: ['#4E2E7F', 'ไทยพาณิชย์'], BBL: ['#1E4598', 'กรุงเทพ'], KTB: ['#0A6F9E', 'กรุงไทย'], BAY: ['#FEC43B', 'กรุงศรี', '#3B2F2F'], TTB: ['#0A3D91', 'ทีทีบี'], GSB: ['#C2177A', 'ออมสิน'], BAAC: ['#3F6B1E', 'ธ.ก.ส.'], GHB: ['#B04A00', 'ธอส.'], UOB: ['#0B3979', 'ยูโอบี'], CIMB: ['#9E1B1E', 'ซีไอเอ็มบี'], KKP: ['#5A4B81', 'เกียรตินาคินภัทร'], LHB: ['#5B6670', 'แลนด์ แอนด์ เฮ้าส์'], TISCO: ['#1F4E8C', 'ทิสโก้'] };
-const bankOne = b => BANKS[b] ? `<span class="bank" role="img" aria-label="ธนาคาร${BANKS[b][1]}" style="background:${BANKS[b][0]};color:${BANKS[b][2] || '#fff'}">${b}</span>` : '';
+const BANKS = { KBANK: ['#12802B', 'กสิกรไทย'], SCB: ['#4E2E7F', 'ไทยพาณิชย์'], BBL: ['#1E4598', 'กรุงเทพ'], KTB: ['#0A6F9E', 'กรุงไทย'], BAY: ['#FEC43B', 'กรุงศรี', '#3B2F2F'], TTB: ['#0A3D91', 'ทีทีบี'], GSB: ['#C2177A', 'ออมสิน'], BAAC: ['#3F6B1E', 'ธ.ก.ส.'], GHB: ['#B04A00', 'ธอส.'], UOB: ['#0B3979', 'ยูโอบี'], CIMB: ['#9E1B1E', 'ซีไอเอ็มบี'], KKP: ['#5A4B81', 'เกียรตินาคินภัทร'], LHB: ['#5B6670', 'แลนด์ แอนด์ เฮ้าส์'], TISCO: ['#1F4E8C', 'ทิสโก้'], PROMPTPAY: ['#113566', '', '#fff', 'พร้อมเพย์'] };
+const bankOne = b => BANKS[b] ? `<span class="bank" role="img" aria-label="${BANKS[b][3] || 'ธนาคาร' + BANKS[b][1]}" style="background:${BANKS[b][0]};color:${BANKS[b][2] || '#fff'}">${BANKS[b][3] || b}</span>` : '';
 const bankTag = v => { // 'ผู้โอน>ผู้รับ'
   const [a, b] = String(v || '').split('>').map(bankOne);
   return a || b ? `<span class="banks">${a}${b ? `<span role="img" aria-label="ไปยัง">→</span>${b}` : ''}</span>` : '';
