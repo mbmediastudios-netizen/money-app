@@ -350,7 +350,7 @@ const ACT = {
     msg('กำลังตรวจสอบ');
     let r; try { r = await call(url, { key, action: 'sync', ops: [] }); } catch { r = { ok: false, error: 'offline' }; }
     if (!r.ok) return msg(r.error === 'offline' ? 'ติดต่อตัวกลางไม่ได้ ตรวจลิงก์และสัญญาณเน็ต' : errText(r));
-    set('url', url); set('key', key); sync.error = ''; go('settings'); toast('เชื่อมต่อแล้ว'); pull();
+    set('url', url); set('key', key); navigator.storage?.persist?.().catch(() => {}); sync.error = ''; go('settings'); toast('เชื่อมต่อแล้ว'); pull();
   },
   disconnect: () => { if (confirm(queue.length ? `มี ${queue.length} รายการที่ยังไม่ได้ส่งขึ้น Google Sheet และจะหายไป เลิกเชื่อมเลยไหม` : 'ลบรหัสและสำเนาข้อมูลออกจากเครื่องนี้ไหม')) { wipe(); go('home'); } },
   copy: async d => { try { await navigator.clipboard.writeText(get(d.v, '')); toast('คัดลอกแล้ว'); } catch { toast('คัดลอกไม่ได้ ลองเปิดผ่าน Safari'); } },
@@ -398,4 +398,5 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', theme);
 addEventListener('online', () => { if (!locked) pull(); });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
 
+if (get('key', '')) navigator.storage?.persist?.().catch(() => {}); // ขอให้เครื่องไม่ล้างรหัสและสำเนาข้อมูลเอง
 theme(); render(); if (!locked) pull();
