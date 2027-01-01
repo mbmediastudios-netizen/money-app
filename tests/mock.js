@@ -29,7 +29,7 @@ function makeServer() {
     Logger: { log: x => log.push(x) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] ?? null, setProperty: (k, v) => { props[k] = v; } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
-    SpreadsheetApp: { flush() {}, getActiveSpreadsheet: () => ({ getSheetByName: n => sheets[n], getSpreadsheetTimeZone: () => 'Asia/Bangkok' }) },
+    SpreadsheetApp: { flush() {}, getActiveSpreadsheet: () => ({ getSheetByName: n => sheets[n], getSpreadsheetTimeZone: () => 'Asia/Bangkok', setSpreadsheetTimeZone() {} }) },
     ContentService: { MimeType: { JSON: 1 }, createTextOutput: s => ({ s, setMimeType() { return this; } }) },
     Utilities: {
       getUuid: () => crypto.randomUUID(),

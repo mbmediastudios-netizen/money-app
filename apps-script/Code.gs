@@ -17,6 +17,8 @@ var TABS = {
 var DATE_COLS = { date: 1, at: 1 };
 var NUM_COLS = { amount: 1, target: 1, budget: 1, order: 1 };
 var WAIT = 'รอตรวจ';
+var TZ = 'Asia/Bangkok';
+var PARSER = '2'; // เพิ่มเลขเมื่อปรับตัวอ่านสลิป แล้วสลิปที่รอตรวจจะถูกอ่านใหม่เอง
 
 /* ---------- ตั้งค่าครั้งแรก ---------- */
 
@@ -51,6 +53,8 @@ function doPost(e) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return json_({ ok: false, error: 'busy' });
   try {
+    var props = PropertiesService.getScriptProperties();
+    if (props.getProperty('PARSER') !== PARSER) { reread_(); props.setProperty('PARSER', PARSER); }
     if (req.action === 'slip') return json_(addSlip_(String(req.text || '')));
     if (req.action === 'sync') {
       (req.ops || []).forEach(applyOp_);
@@ -83,6 +87,7 @@ function json_(o) {
 
 function open_(k) {
   var ss = SpreadsheetApp.getActiveSpreadsheet(), t = TABS[k];
+  if (ss.getSpreadsheetTimeZone() !== TZ) ss.setSpreadsheetTimeZone(TZ);
   var sh = ss.getSheetByName(t.name);
   if (!sh) throw new Error('ไม่พบแท็บ "' + t.name + '"');
   var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
@@ -91,7 +96,7 @@ function open_(k) {
     at[c] = head.indexOf(t.cols[c]);
     if (at[c] < 0) throw new Error('แท็บ "' + t.name + '" ไม่มีคอลัมน์ "' + t.cols[c] + '"');
   });
-  return { sh: sh, at: at, width: head.length, tz: ss.getSpreadsheetTimeZone() };
+  return { sh: sh, at: at, width: head.length, tz: TZ };
 }
 
 function read_(k) {
@@ -131,7 +136,7 @@ function put_(k, row, match) {
 }
 
 function now_() {
-  return Utilities.formatDate(new Date(), SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'yyyy-MM-dd HH:mm');
+  return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
 }
 
 function byId_(id) { return function (r) { return r.id === id; }; }
@@ -145,7 +150,7 @@ function applyOp_(op) {
   else if (op.op === 'goaldel' && op.id) { if (read_('goal').some(byId_(op.id))) put_('goal', { closed: 'ใช่' }, byId_(op.id)); }
   else if (op.op === 'cat' && w.name) put_('cat', w, function (r) { return r.type === w.type && r.name === w.name; });
   else if (op.op === 'shop' && w.name) { w.at = now_(); put_('shop', w, function (r) { return r.name === w.name && r.type === w.type; }); }
-  else if (op.op === 'me') PropertiesService.getScriptProperties().setProperty('ME', JSON.stringify(op.names || []));
+  else if (op.op === 'me') { PropertiesService.getScriptProperties().setProperty('ME', JSON.stringify(op.names || [])); reread_(); }
 }
 
 function me_() {
@@ -176,19 +181,34 @@ function addSlip_(text) {
   s.id = 's-' + hash;
   var same = function (r) { return r.id === s.id || (s.ref && r.ref === s.ref); };
   if (read_('slip').some(same) || read_('tx').some(same)) return { ok: true, result: 'duplicate' };
-  s.type = slipType(s, me_());
-  var who = s.type === 'รับ' ? s.from : s.to;
-  var known = read_('shop').filter(function (r) { return r.name === who && r.type === s.type; })[0];
-  s.cat = s.type === 'ย้ายเงิน' ? '' : known ? known.cat : '';
+  classify_(s);
   s.at = now_(); s.text = text; s.status = WAIT;
   put_('slip', s, byId_(s.id));
   return { ok: true, result: s.amount ? 'added' : 'added_no_amount' };
 }
 
+function classify_(s) {
+  s.type = slipType(s, me_());
+  var who = s.type === 'รับ' ? s.from : s.to;
+  var known = read_('shop').filter(function (r) { return r.name === who && r.type === s.type; })[0];
+  s.cat = s.type === 'ย้ายเงิน' ? '' : known ? known.cat : '';
+}
+
+/** อ่านสลิปที่ยังรอตรวจใหม่จากข้อความเดิม */
+function reread_() {
+  read_('slip').forEach(function (r) {
+    if (!r.id || r.status !== WAIT || !r.text) return;
+    var s = parseSlip(r.text, new Date());
+    classify_(s);
+    put_('slip', s, byId_(r.id));
+  });
+}
+
 /** แยกข้อความจากสลิป ไม่ผูกกับธนาคารใดธนาคารหนึ่ง */
 function parseSlip(text, now) {
   var digits = { '๐': 0, '๑': 1, '๒': 2, '๓': 3, '๔': 4, '๕': 5, '๖': 6, '๗': 7, '๘': 8, '๙': 9 };
-  text = text.replace(/[๐-๙]/g, function (d) { return digits[d]; }).replace(/\u0e4d\u0e32/g, '\u0e33').replace(/\u00a0/g, ' ');
+  text = text.replace(/[๐-๙]/g, function (d) { return digits[d]; }).replace(/\u0e4d\u0e32/g, '\u0e33').replace(/\u00a0/g, ' ').replace(/（/g, ' (').replace(/）/g, ')')
+    .replace(/[АВСЕНКМОРТХ]/g, function (c) { return 'ABCEHKMOPTX'['АВСЕНКМОРТХ'.indexOf(c)]; }); // อักษรรัสเซียที่ iPhone อ่านสลับกับอังกฤษ
   var lines = text.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(String);
   return {
     amount: slipAmount_(lines),
@@ -245,7 +265,8 @@ function slipRef_(lines) {
   var label = /อ้างอิง|เลขที่รายการ|เลขที่ทำรายการ|รหัสรายการ|\bref\b|reference|transaction/i, i, m;
   function token(s) { m = s.match(/[A-Za-z0-9]{10,40}/g); return m && m.filter(function (x) { return (x.match(/\d/g) || []).length >= 6; })[0]; }
   for (i = 0; i < lines.length; i++) if (label.test(lines[i])) {
-    var hit = token(lines[i]) || token(lines[i + 1] || '') || token(lines[i + 2] || '');
+    var hit = '';
+    for (var j = i; j < i + 5 && !hit; j++) hit = token(lines[j] || '');
     if (hit) return hit;
   }
   var all = lines.map(token).filter(function (x) { return x && x.length >= 15; });
@@ -254,17 +275,25 @@ function slipRef_(lines) {
 
 function slipNames_(lines) {
   var noise = /สำเร็จ|ธนาคาร|ธ\.|ค่าธรรมเนียม|จ.?นวน|บาท|อ้างอิง|เลขที่|รหัส|บันทึก|สแกน|ตรวจสอบ|สลิป|คงเหลือ|วันที่|เวลา|พร้อมเพย์|วอลเล็ท|บัญชี|ออมสิน|กสิกร|ไทยพาณิชย์|กรุงเทพ|กรุงไทย|กรุงศรี|ทหารไทย|ธนชาต|bank|prompt ?pay|success|transfer|amount|fee|ref|scan|verify|date|thb|wallet|k\+|scb|ktb|ttb|kbank|bbl|bay\b|gsb|krungthai|krungsri|next|make by/i;
-  var out = [];
-  lines.forEach(function (l) {
+  var bank = /^(ธ\.|ธนาคาร|รหัสพร้อมเพย์|พร้อมเพย์)|[xX*•]{2,}|\bbank\b/;
+  // ชื่อบริษัทยาวถูกตัดเป็นสองบรรทัด เช่น "ABC CO.," ต่อด้วย "LTD."
+  lines = lines.reduce(function (a, l) {
+    if (a.length && /,$/.test(a[a.length - 1])) a[a.length - 1] += ' ' + l; else a.push(l);
+    return a;
+  }, []).map(function (l) { return l.replace(/[:#]\s?\d{3,}(?=\))/g, ''); });
+  var out = [], anchor = -1;
+  lines.forEach(function (l, i) {
     var titled = /^(จาก|ไปยัง|ไปที่|ถึง|ผู้โอน|ผู้รับ(เงิน)?|from|to)?\s*:?\s*(นาย|นางสาว|นาง|น\.\s?ส\.|ด\.ช\.|ด\.ญ\.|บจก\.?|บมจ\.?|บริษัท|หจก\.?|ร้าน|mr\.?\s|mrs\.?\s|ms\.?\s|miss\s)/i.test(l);
     var n = l.replace(/^(จาก|ไปยัง|ไปที่|ถึง|ผู้โอน|ผู้รับ(เงิน)?|from|to)\s*:?\s*/i, '').trim();
     if (!n || n.length > 60 || (!titled && noise.test(n))) return;
     if ((n.match(/[A-Za-zก-ฮ]/g) || []).length < 3) return;
     if (/[xX*•]{2,}|\d{4,}|\d:\d\d|\d{1,2}\s*[ก-ฮ]{1,2}\.\s*[ก-ฮ]/.test(n)) return;
     if (/^\d{1,2}\s/.test(n) && slipDate_(n, new Date())) return;
-    out.push(n.replace(/\s+/g, ' '));
+    if (anchor < 0 && bank.test(lines[i + 1] || '')) anchor = out.length;
+    out.push({ n: n.replace(/\s+/g, ' '), titled: titled });
   });
-  return out;
+  // ข้อความก่อนชื่อผู้โอนมักเป็นโลโก้ เช่น PromptPay หรือชื่อวอลเล็ต
+  return out.filter(function (x, i) { return i >= anchor || x.titled; }).map(function (x) { return x.n; });
 }
 
 /** เทียบชื่อแบบตัดคำนำหน้า เพราะสลิปมักย่อนามสกุล เช่น "นาย สมชาย ใ" */

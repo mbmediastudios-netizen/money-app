@@ -107,3 +107,22 @@ test('ช่องในคำสั่งลัดมีเว้นวรร�
   assert.equal(s.post({ 'Key ': s.key() + '\n', 'action ': 'Slip ', 'Text ': A }).result, 'added');
   assert.equal(s.post({ key: 'x ', action: 'slip', text: A }).error, 'bad_key');
 });
+
+// โครงข้อความแบบที่ iPhone อ่านได้จากสลิป K PLUS (เปลี่ยนชื่อและเลขแล้ว)
+const K = (title, logo, to, after, tail) => `${title}\n1 ม.ค. 70 17:05 น.\nく\n${logo}นาย สมชาย ใ\nธ.กสิกรไทย\nxxx-x-X1111-x\n${to}\n${after}\nจำนวน:\n${tail}\nสแกน\nตรวจสอบสลิป`;
+test('สลิป K PLUS: โลโก้ไม่ใช่ชื่อคน', () => {
+  const { ctx } = makeServer(), p = t => JSON.parse(JSON.stringify(ctx.parseSlip(t, now)));
+  let r = p(K('โอนเงินสำเร็จ', 'Proma Pay\n', 'นางสาว ทดสอบ ตัวอย่าง', 'รหัสพร้อมเพย์\nx-xXXX-xxxx0-00-0', 'ค่าธรรมเนียม:\nเลขที่รายการ:\n37.00 บาท\n0.00 บาท\n017001170547BPP00001'));
+  assert.deepEqual([r.amount, r.from, r.to, r.ref], [37, 'นาย สมชาย ใ', 'นางสาว ทดสอบ ตัวอย่าง', '017001170547BPP00001']);
+  r = p(K('เติมเงินสำเร็จ', 'truemoney\n', 'ทรูมันนี่', '0600000000', '100.00 บาท\nค่าธรรมเนียม:\nเลขที่รายการ:\n0.00 บาท\n016365185339АPM00001'));
+  assert.deepEqual([r.amount, r.from, r.to, r.ref], [100, 'นาย สมชาย ใ', 'ทรูมันนี่', '016365185339APM00001']);
+  r = p(K('ชำระเงินสำเร็จ', '', 'COUNTER SERVICE CO.,\nLTD.（7-11:12345）', 'KB000000000001\nAPIB1111111111111W1H', '117.50 บาท\nค่าธรรมเนียม:\nเลขที่รายการ:\n0.00 บาท\n017001170052700001'));
+  assert.deepEqual([r.amount, r.from, r.to, r.ref], [117.5, 'นาย สมชาย ใ', 'COUNTER SERVICE CO., LTD. (7-11)', '017001170052700001']);
+});
+
+test('ใส่ชื่อบัญชีทีหลัง สลิปที่รอตรวจจัดประเภทใหม่', () => {
+  const s = makeServer(), key = s.key();
+  s.post({ key, action: 'slip', text: B });
+  assert.equal(s.post({ key, action: 'sync' }).state.slips[0].type, 'จ่าย');
+  assert.equal(s.post({ key, action: 'sync', ops: [{ op: 'me', names: ['สมชาย ใจดี'] }] }).state.slips[0].type, 'รับ');
+});
