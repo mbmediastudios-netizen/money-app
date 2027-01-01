@@ -13,7 +13,7 @@ function makeServer() {
   const add = (n, h) => {
     const g = h.length ? [h.slice()] : [];
     sheets[n] = {
-      g, setFrozenRows() {}, getLastColumn: () => h.length || g[0].length, getLastRow: () => g.length, getMaxRows: () => 1000, insertRowsAfter() {},
+      g, setFrozenRows() {}, getLastColumn: () => g[0].length, getMaxColumns: () => 26, insertColumnAfter() {}, getLastRow: () => g.length, getMaxRows: () => 1000, insertRowsAfter() {},
       getRange: (r, c, nr = 1, nc = 1) => ({
         getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => (g[r - 1 + i] || [])[c - 1 + j] ?? '')),
         setNumberFormat() { return this; },

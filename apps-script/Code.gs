@@ -8,8 +8,8 @@
  */
 
 var TABS = {
-  tx: { name: 'รายการ', cols: { id: 'รหัส', date: 'วันเวลา', type: 'ประเภท', amount: 'จำนวนเงิน', cat: 'หมวด', name: 'ชื่อร้าน', goal: 'เป้าเงินเก็บ', src: 'ที่มา', ref: 'เลขอ้างอิงสลิป', note: 'หมายเหตุ', at: 'แก้ไขล่าสุด', del: 'ลบแล้ว' } },
-  slip: { name: 'สลิปรอตรวจ', cols: { id: 'รหัส', at: 'รับเข้าเมื่อ', date: 'วันเวลาในสลิป', type: 'ประเภท', amount: 'จำนวนเงิน', from: 'ผู้โอน', to: 'ผู้รับ', cat: 'หมวดที่เดา', ref: 'เลขอ้างอิงสลิป', text: 'ข้อความที่อ่านได้', status: 'สถานะ' } },
+  tx: { name: 'รายการ', cols: { id: 'รหัส', date: 'วันเวลา', type: 'ประเภท', amount: 'จำนวนเงิน', cat: 'หมวด', name: 'ชื่อร้าน', goal: 'เป้าเงินเก็บ', src: 'ที่มา', ref: 'เลขอ้างอิงสลิป', note: 'หมายเหตุ', at: 'แก้ไขล่าสุด', del: 'ลบแล้ว', bank: 'ธนาคาร' } },
+  slip: { name: 'สลิปรอตรวจ', cols: { id: 'รหัส', at: 'รับเข้าเมื่อ', date: 'วันเวลาในสลิป', type: 'ประเภท', amount: 'จำนวนเงิน', from: 'ผู้โอน', to: 'ผู้รับ', cat: 'หมวดที่เดา', ref: 'เลขอ้างอิงสลิป', text: 'ข้อความที่อ่านได้', status: 'สถานะ', bank: 'ธนาคาร' } },
   goal: { name: 'เป้าเงินเก็บ', cols: { id: 'รหัส', name: 'ชื่อเป้า', target: 'ยอดเป้าหมาย', order: 'ลำดับ', closed: 'ปิดแล้ว' } },
   cat: { name: 'หมวดและงบ', cols: { type: 'ประเภท', name: 'หมวด', budget: 'งบต่อเดือน', order: 'ลำดับ' } },
   shop: { name: 'ร้านที่จำไว้', cols: { name: 'ชื่อร้าน', type: 'ประเภท', cat: 'หมวด', at: 'ใช้ล่าสุด' } },
@@ -17,10 +17,11 @@ var TABS = {
 };
 var DATE_COLS = { date: 1, at: 1 };
 var NUM_COLS = { amount: 1, target: 1, budget: 1, order: 1, day: 1 };
+var LATER = { bank: 1 }; // คอลัมน์ที่เพิ่มทีหลัง ถ้าชีตยังไม่มีจะเติมให้
 var WAIT = 'รอตรวจ';
 var TZ = 'Asia/Bangkok';
 var START = '2027-01-01'; // ไม่เก็บสลิปก่อนวันนี้ (1 ม.ค. 2570)
-var PARSER = '4'; // เพิ่มเลขเมื่อปรับตัวอ่านสลิป แล้วสลิปที่รอตรวจจะถูกอ่านใหม่เอง
+var PARSER = '5'; // เพิ่มเลขเมื่อปรับตัวอ่านสลิป แล้วสลิปที่รอตรวจจะถูกอ่านใหม่เอง
 
 /* ---------- ตั้งค่าครั้งแรก ---------- */
 
@@ -102,6 +103,12 @@ function open_(k) {
   var at = {};
   Object.keys(t.cols).forEach(function (c) {
     at[c] = head.indexOf(t.cols[c]);
+    if (at[c] < 0 && LATER[c]) {
+      at[c] = head.length;
+      if (sh.getMaxColumns() <= head.length) sh.insertColumnAfter(sh.getMaxColumns());
+      sh.getRange(1, head.length + 1, 1, 1).setValues([[t.cols[c]]]).setFontWeight('bold').setFontColor('#FFFFFF').setBackground('#17304F');
+      head.push(t.cols[c]);
+    }
     if (at[c] < 0) throw new Error('แท็บ "' + t.name + '" ไม่มีคอลัมน์ "' + t.cols[c] + '"');
   });
   return { sh: sh, at: at, width: head.length, tz: TZ };
@@ -205,6 +212,7 @@ function addSlip_(text) {
 
 function classify_(s) {
   s.type = slipType(s, me_());
+  s.bank = s.type === 'รับ' ? s.toBank : s.fromBank; // ธนาคารฝั่งบัญชีของเรา
   var who = s.type === 'รับ' ? s.from : s.to;
   var known = read_('shop').filter(function (r) { return r.name === who && r.type === s.type; })[0];
   s.cat = s.type === 'ย้ายเงิน' ? '' : known ? known.cat : s.type === 'จ่าย' ? guessCat(who) : '';
@@ -228,13 +236,16 @@ function guessCat(name) {
 
 /** อ่านสลิปที่ยังรอตรวจใหม่จากข้อความเดิม */
 function reread_() {
+  var banks = {};
   read_('slip').forEach(function (r) {
-    if (!r.id || r.status !== WAIT || !r.text) return;
+    if (!r.id || !r.text) return;
     var s = parseSlip(r.text, new Date());
     classify_(s);
+    if (r.status !== WAIT) { if (s.bank && !r.bank) put_('slip', { bank: s.bank }, byId_(r.id)); banks['t-' + r.id] = s.bank; return; }
     if (s.date && s.date < START) s.status = 'ข้าม';
     put_('slip', s, byId_(r.id));
   });
+  read_('tx').forEach(function (r) { if (!r.del && !r.bank && banks[r.id]) put_('tx', { bank: banks[r.id] }, byId_(r.id)); });
   // รายการจากสลิปก่อนวันเริ่ม ซ่อนไว้ในชีต ลบคำว่า ใช่ ในช่อง ลบแล้ว เพื่อกู้คืน
   read_('tx').forEach(function (r) {
     if (r.id && !r.del && tooOld_(r)) put_('tx', { del: 'ใช่', at: now_() }, byId_(r.id));
@@ -247,13 +258,31 @@ function parseSlip(text, now) {
   text = text.replace(/[๐-๙]/g, function (d) { return digits[d]; }).replace(/\u0e4d\u0e32/g, '\u0e33').replace(/\u00a0/g, ' ').replace(/（/g, ' (').replace(/）/g, ')')
     .replace(/[АВСЕНКМОРТХ]/g, function (c) { return 'ABCEHKMOPTX'['АВСЕНКМОРТХ'.indexOf(c)]; }); // อักษรรัสเซียที่ iPhone อ่านสลับกับอังกฤษ
   var lines = text.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(String);
-  return {
-    amount: slipAmount_(lines),
-    date: slipDate_(text, now),
-    ref: slipRef_(lines),
-    from: slipNames_(lines)[0] || '',
-    to: slipNames_(lines)[1] || ''
-  };
+  var names = slipNames_(lines), from = names[0] || '', to = names[1] || '', banks = slipBanks_(lines, from, to);
+  return { amount: slipAmount_(lines), date: slipDate_(text, now), ref: slipRef_(lines), from: from, to: to, fromBank: banks[0], toBank: banks[1] };
+}
+
+var BANKS = [
+  ['KBANK', /กสิกร/, /^(kbank|kasikorn.*|k ?\+|k plus)$/i], ['SCB', /ไทยพาณิชย์/, /^(scb|scb easy|siam commercial.*)$/i],
+  ['BBL', /กรุงเทพ(?!ม|ฯ)/, /^(bbl|bangkok bank.*|bualuang.*)$/i], ['KTB', /กรุงไทย/, /^(ktb|krung ?thai.*)$/i],
+  ['BAY', /กรุงศรี/, /^(bay|krungsri.*|bank of ayudhya.*)$/i], ['TTB', /ทหารไทย|ธนชาต|ทีทีบี/, /^(ttb|ttb touch|tmb.*)$/i],
+  ['GSB', /ออมสิน/, /^(gsb|mymo|government savings.*)$/i], ['BAAC', /ธ\.?ก\.?ส|เพื่อการเกษตร/, /^baac$/i],
+  ['GHB', /อาคารสงเคราะห์|ธอส/, /^gh ?b(ank)?$/i], ['UOB', /ยูโอบี/, /^(uob|uob tmrw|united overseas.*)$/i],
+  ['CIMB', /ซีไอเอ็มบี/, /^cimb.*$/i], ['KKP', /เกียรตินาคิน/, /^kkp.*$/i], ['LHB', /แลนด์ แอนด์ เฮ้าส์/, /^lh ?b(ank)?$/i], ['TISCO', /ทิสโก้/, /^tisco.*$/i]
+];
+
+/** ธนาคารของผู้โอนและผู้รับ ดูจากตำแหน่งเทียบกับชื่อ ไม่นับชื่อร้านที่มีคำของธนาคารปน */
+function slipBanks_(lines, from, to) {
+  function at(n, i) { for (; n && i < lines.length; i++) if (lines[i].replace(/\s+/g, ' ').indexOf(n.split(',')[0]) >= 0) return i; return -1; }
+  var f = at(from, 0), t = at(to, f + 1), out = ['', ''];
+  lines.forEach(function (l, i) {
+    if (i === f || i === t || l.length > 45) return;
+    var hit = BANKS.filter(function (b) { return (/^(ธ\.|ธนาคาร|บมจ)/.test(l) || l.replace(/[^ก-๙]/g, '').length <= 14) && b[1].test(l) || b[2].test(l); })[0];
+    if (!hit) return;
+    var side = t >= 0 && i > t ? 1 : 0;
+    if (!out[side]) out[side] = hit[0];
+  });
+  return out;
 }
 
 function slipAmount_(lines) {

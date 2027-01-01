@@ -39,7 +39,7 @@ Ref No.
 9876543210123456`;
 
 test('แยกข้อความสลิปหลายรูปแบบ', () => {
-  const { ctx } = makeServer(), p = t => JSON.parse(JSON.stringify(ctx.parseSlip(t, now)));
+  const { ctx } = makeServer(), p = t => { const { fromBank, toBank, ...x } = JSON.parse(JSON.stringify(ctx.parseSlip(t, now))); return x; };
   assert.deepEqual(p(A), { amount: 1185.5, date: '2027-01-01 12:18', ref: '016001121812AOR01234', from: 'นาย สมชาย ใ', to: 'ร้านข้าวแกงทดสอบ' });
   assert.deepEqual(p(B), { amount: 1200, date: '2027-01-01 15:02', ref: '202701015AbCdEfGh123', from: 'นางสาว สมหญิง ทดสอบ', to: 'นาย สมชาย ใจดี' });
   assert.deepEqual(p(C), { amount: 65, date: '2026-12-31 09:05', ref: '9876543210123456', from: 'MR. SOMCHAI JAIDEE', to: 'MRS. TEST SHOP' });
@@ -159,4 +159,24 @@ test('รายจ่ายประจำ: สร้างแท็บเอง
   let st = sync({ op: 'fixed', row: { id: 'f1', name: 'ค่าไฟ', amount: 1800.5, day: 30, cat: 'บิลค่าน้ำไฟ', slip: '', order: 1 } }, { op: 'plan', plan: { income: 30000, save: 3000 } });
   assert.deepEqual([st.fixed[0].name, st.fixed[0].amount, st.fixed[0].day, st.plan.income, st.plan.save], ['ค่าไฟ', 1800.5, 30, 30000, 3000]);
   assert.equal(sync({ op: 'fixeddel', id: 'f1' }).fixed.length, 0);
+});
+
+test('ธนาคารผู้โอนและผู้รับ ไม่สับกับชื่อร้าน', () => {
+  const { ctx } = makeServer(), b = t => { const x = ctx.parseSlip(t, now); return [x.fromBank, x.toBank]; };
+  assert.deepEqual(b('โอนเงินสำเร็จ\nนาย สมชาย ใ\nธ.กสิกรไทย\nxxx-x-x1111-x\nนาง ทดสอบ ก\nธ.ไทยพาณิชย์\nxxx-x-x2222-x\nจำนวน:\n5.00 บาท'), ['KBANK', 'SCB']);
+  assert.deepEqual(b(K('จ่ายบิลสำเร็จ', '', 'SCB มณี SHOP (ร้านทดสอบ)', '014000000000000\nSCB', '14.00 บาท')), ['KBANK', 'SCB']);
+  assert.deepEqual(b('Krungthai\nโอนเงินสำเร็จ\nนาย สมชาย ใจดี\nกรุงไทย\nXXX-X-XX111-1\nนาง ทดสอบ ก\nกรุงศรีอยุธยา\nXXX-X-XX222-2\nจำนวนเงิน 5.00 บาท'), ['KTB', 'BAY']);
+  assert.deepEqual(b('โอนเงินสำเร็จ\nนาย สมชาย ใ\nธ.กสิกรไทย\nxxx-x-x1111-x\nนาย สมชาย ใ\nธ.ไทยพาณิชย์\nxxx-x-x2222-x\nจำนวน:\n5.00 บาท'), ['KBANK', 'SCB']);
+  assert.deepEqual(b('นาย สมชาย ใจดี\nxxx-1\nร้านอาหารกรุงเทพริมน้ำ\n5.00 บาท'), ['', '']);
+});
+
+test('เติมคอลัมน์ธนาคารให้ชีตเดิมและรายการที่ยืนยันแล้ว', () => {
+  const s = makeServer(), key = s.key(), text = K('โอนเงินสำเร็จ', '', 'นาง ทดสอบ ก', 'ธ.ไทยพาณิชย์', '5.00 บาท\nเลขที่รายการ:\n017001170547BPP00009');
+  s.post({ key, action: 'slip', text });
+  const q = s.post({ key, action: 'sync' }).state.slips[0];
+  assert.equal(q.bank, 'KBANK');
+  s.post({ key, action: 'sync', ops: [{ op: 'tx', row: { id: 't-' + q.id, date: '2027-01-01 17:05', type: 'จ่าย', amount: 5, cat: '', name: 'x', goal: '', src: 'จากสลิป', ref: '', note: '' } }, { op: 'slip', id: q.id, status: 'ยืนยันแล้ว' }] });
+  s.props.PARSER = '4';
+  assert.equal(s.post({ key, action: 'sync' }).state.tx[0].bank, 'KBANK');
+  assert.ok(s.sheets['รายการ'].g[0].includes('ธนาคาร'));
 });
