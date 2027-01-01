@@ -193,7 +193,23 @@ function classify_(s) {
   s.type = slipType(s, me_());
   var who = s.type === 'รับ' ? s.from : s.to;
   var known = read_('shop').filter(function (r) { return r.name === who && r.type === s.type; })[0];
-  s.cat = s.type === 'ย้ายเงิน' ? '' : known ? known.cat : '';
+  s.cat = s.type === 'ย้ายเงิน' ? '' : known ? known.cat : s.type === 'จ่าย' ? guessCat(who) : '';
+}
+
+/** เดาหมวดจากชื่อร้าน ใช้เมื่อยังไม่เคยเลือกหมวดให้ร้านนี้ */
+function guessCat(name) {
+  var rules = [
+    ['บิลค่าน้ำไฟ', /ไฟฟ้า|ประปา|ไฟเบอร์|บรอดแบนด์|รายเดือน|3bb|\bais\b|เอไอเอส|ทรูมูฟ|\bdtac\b|ดีแทค|fib(er|re)|internet|อินเทอร์เน็ต/i],
+    ['เดินทาง', /อีซี่พาส|easy ?pass|m-flow|\bbts\b|\bmrt\b|รถไฟฟ้า|ปตท|\bptt\b|บางจาก|เชลล์|shell|น้ำมัน|ทางพิเศษ|ทางด่วน|แท็กซี่|taxi|\bbolt\b/i],
+    ['อาหาร', /คอฟฟี่|กาแฟ|คาเฟ่|coffee|cafe|food|ข้าว|อาหาร|ก๋วยเตี๋ยว|ไก่|หมู|ชาบู|ส้มตำ|ครัว|เบเกอรี่|bakery|ชานม|ผักสด|restaurant|kitchen/i],
+    ['ของใช้', /แอ็กซ์ตร้า|แม็คโคร|makro|โลตัส|lotus|บิ๊กซี|big ?c|ซีพี ออลล์|cp all|ท็อปส์|tops|เซเว่น/i],
+    ['สุขภาพ', /โรงพยาบาล|คลินิก|ร้านยา|เภสัช|hospital|clinic|pharmacy|watsons|วัตสัน/i],
+    ['ช้อปปิ้ง', /shopee|lazada|ช้อปปี้|ลาซาด้า|tiktok|central|เซ็นทรัล|uniqlo/i]
+  ];
+  // รถไฟฟ้าต้องเป็นเดินทาง ไม่ใช่ค่าไฟ
+  if (/รถไฟฟ้า/.test(name)) return 'เดินทาง';
+  for (var i = 0; i < rules.length; i++) if (rules[i][1].test(name)) return rules[i][0];
+  return '';
 }
 
 /** อ่านสลิปที่ยังรอตรวจใหม่จากข้อความเดิม */
@@ -204,6 +220,10 @@ function reread_() {
     classify_(s);
     if (s.date && s.date < START) s.status = 'ข้าม';
     put_('slip', s, byId_(r.id));
+  });
+  // รายการจากสลิปก่อนวันเริ่ม ซ่อนไว้ในชีต ลบคำว่า ใช่ ในช่อง ลบแล้ว เพื่อกู้คืน
+  read_('tx').forEach(function (r) {
+    if (r.id && !r.del && r.src === 'จากสลิป' && r.date && r.date < START) put_('tx', { del: 'ใช่', at: now_() }, byId_(r.id));
   });
 }
 
@@ -277,7 +297,7 @@ function slipRef_(lines) {
 }
 
 function slipNames_(lines) {
-  var noise = /สำเร็จ|ธนาคาร|ธ\.|ค่าธรรมเนียม|จ.?นวน|บาท|อ้างอิง|เลขที่|รหัส|บันทึก|สแกน|ตรวจสอบ|สลิป|คงเหลือ|วันที่|เวลา|พร้อมเพย์|วอลเล็ท|บัญชี|ออมสิน|กสิกร|ไทยพาณิชย์|กรุงเทพ|กรุงไทย|กรุงศรี|ทหารไทย|ธนชาต|bank|prompt ?pay|success|transfer|amount|fee|ref|scan|verify|date|thb|wallet|k\+|scb|ktb|ttb|kbank|bbl|bay\b|gsb|krungthai|krungsri|next|make by/i;
+  var noise = /สำเร็จ|ธนาคาร|ธ\.|ค่าธรรมเนียม|จ.?นวน|บาท|อ้างอิง|เลขที่|รหัส|บันทึก|สแกน|ตรวจสอบ|สลิป|คงเหลือ|วันที่|เวลา|พร้อมเพย์|วอลเล็ท|บัญชี|ออมสิน|กสิกร|ไทยพาณิชย์|กรุงเทพ|กรุงไทย|กรุงศรี|ทหารไทย|ธนชาต|prompt ?pay|\b(success|successful|transfer|amount|fee|ref|scan|verify|date|thb|wallet)\b|^(bank|scb|ktb|ttb|kbank|bbl|bay|gsb|krungthai|krungsri|next|make by.*|k ?(\+|plus))$/i;
   var bank = /^(ธ\.|ธนาคาร|รหัสพร้อมเพย์|พร้อมเพย์)|[xX*•]{2,}|\bbank\b/;
   // ชื่อบริษัทยาวถูกตัดเป็นสองบรรทัด เช่น "ABC CO.," ต่อด้วย "LTD."
   lines = lines.reduce(function (a, l) {
@@ -287,7 +307,7 @@ function slipNames_(lines) {
   var out = [], anchor = -1;
   lines.forEach(function (l, i) {
     var titled = /^(จาก|ไปยัง|ไปที่|ถึง|ผู้โอน|ผู้รับ(เงิน)?|from|to)?\s*:?\s*(นาย|นางสาว|นาง|น\.\s?ส\.|ด\.ช\.|ด\.ญ\.|บจก\.?|บมจ\.?|บริษัท|หจก\.?|ร้าน|mr\.?\s|mrs\.?\s|ms\.?\s|miss\s)/i.test(l);
-    var n = l.replace(/^(จาก|ไปยัง|ไปที่|ถึง|ผู้โอน|ผู้รับ(เงิน)?|from|to)\s*:?\s*/i, '').trim();
+    var n = l.replace(/^(จาก|ไปยัง|ไปที่|ถึง|ผู้โอน|ผู้รับ(เงิน)?|payment to|from\b|to\b)\s*:?\s*/i, '').trim();
     if (!n || n.length > 60 || (!titled && noise.test(n))) return;
     if ((n.match(/[A-Za-zก-ฮ]/g) || []).length < 3) return;
     if (/[xX*•]{2,}|\d{4,}|\d:\d\d|\d{1,2}\s*[ก-ฮ]{1,2}\.\s*[ก-ฮ]/.test(n)) return;

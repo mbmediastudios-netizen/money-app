@@ -136,3 +136,18 @@ test('ไม่เก็บสลิปก่อนปี 2570 และข้�
   assert.equal(s.post({ key, action: 'sync' }).state.slips.length, 1);
   assert.equal(g[2][10], 'ข้าม');
 });
+
+test('ชื่อร้านที่มีคำของธนาคารปน และเดาหมวด', () => {
+  const { ctx } = makeServer(), to = x => ctx.parseSlip(K('จ่ายบิลสำเร็จ', '', x, '014000000000000\nSCB', '14.00 บาท\nค่าธรรมเนียม:\n0.00 บาท'), now).to;
+  assert.equal(to('SCB มณี SHOP (ร้านทดสอบ)'), 'SCB มณี SHOP (ร้านทดสอบ)');
+  assert.equal(to('Payment to TestFood'), 'TestFood');
+  assert.equal(to('Test Coffee'), 'Test Coffee');
+  assert.deepEqual(['การไฟฟ้านครหลวง', 'รถไฟฟ้า BTS', 'ทดสอบ คอฟฟี่', 'อีซี่พาส', 'นาย ทดสอบ ตัวอย่าง'].map(x => ctx.guessCat(x)), ['บิลค่าน้ำไฟ', 'เดินทาง', 'อาหาร', 'เดินทาง', '']);
+});
+
+test('ซ่อนรายการจากสลิปก่อนปี 2570 แต่ไม่แตะรายการที่จดเอง', () => {
+  const s = makeServer(), key = s.key(), tx = (id, src, date) => ({ op: 'tx', row: { id, date, type: 'จ่าย', amount: 1, cat: '', name: '', goal: '', src, ref: '', note: '' } });
+  s.post({ key, action: 'sync', ops: [tx('a', 'จากสลิป', '2026-12-30 10:00'), tx('b', 'จดเอง', '2026-12-30 10:00'), tx('c', 'จากสลิป', '2027-01-01 10:00')] });
+  s.props.PARSER = '2';
+  assert.deepEqual(s.post({ key, action: 'sync' }).state.tx.map(x => x.id), ['b', 'c']);
+});
