@@ -1,0 +1,274 @@
+/**
+ * ตัวกลางระหว่างแอป คำสั่งลัดบน iPhone และ Google Sheet
+ * วางไฟล์นี้ใน ส่วนขยาย > Apps Script ของ Google Sheet ที่เก็บข้อมูล
+ * แล้วเรียก setup หนึ่งครั้งเพื่อสร้างรหัสเชื่อมต่อ (ดูวิธีใน README)
+ */
+
+var TABS = {
+  tx: { name: 'รายการ', cols: { id: 'รหัส', date: 'วันเวลา', type: 'ประเภท', amount: 'จำนวนเงิน', cat: 'หมวด', name: 'ชื่อร้าน', goal: 'เป้าเงินเก็บ', src: 'ที่มา', ref: 'เลขอ้างอิงสลิป', note: 'หมายเหตุ', at: 'แก้ไขล่าสุด', del: 'ลบแล้ว' } },
+  slip: { name: 'สลิปรอตรวจ', cols: { id: 'รหัส', at: 'รับเข้าเมื่อ', date: 'วันเวลาในสลิป', type: 'ประเภท', amount: 'จำนวนเงิน', from: 'ผู้โอน', to: 'ผู้รับ', cat: 'หมวดที่เดา', ref: 'เลขอ้างอิงสลิป', text: 'ข้อความที่อ่านได้', status: 'สถานะ' } },
+  goal: { name: 'เป้าเงินเก็บ', cols: { id: 'รหัส', name: 'ชื่อเป้า', target: 'ยอดเป้าหมาย', order: 'ลำดับ', closed: 'ปิดแล้ว' } },
+  cat: { name: 'หมวดและงบ', cols: { type: 'ประเภท', name: 'หมวด', budget: 'งบต่อเดือน', order: 'ลำดับ' } },
+  shop: { name: 'ร้านที่จำไว้', cols: { name: 'ชื่อร้าน', type: 'ประเภท', cat: 'หมวด', at: 'ใช้ล่าสุด' } }
+};
+var DATE_COLS = { date: 1, at: 1 };
+var NUM_COLS = { amount: 1, target: 1, budget: 1, order: 1 };
+var WAIT = 'รอตรวจ';
+
+/* ---------- ตั้งค่าครั้งแรก ---------- */
+
+function setup() {
+  var p = PropertiesService.getScriptProperties();
+  if (!p.getProperty('KEY')) p.setProperty('KEY', randomKey_());
+  Object.keys(TABS).forEach(function (k) { open_(k); });
+  Logger.log('รหัสเชื่อมต่อของคุณ: ' + p.getProperty('KEY'));
+}
+
+/** เรียกเมื่อสงสัยว่ารหัสหลุด รหัสเก่าจะใช้ไม่ได้ทันที */
+function newKey() {
+  PropertiesService.getScriptProperties().setProperty('KEY', randomKey_());
+  setup();
+}
+
+function randomKey_() {
+  return (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').slice(0, 40);
+}
+
+/* ---------- รับคำขอ ---------- */
+
+function doGet() {
+  return json_({ ok: true, app: 'money-app' });
+}
+
+function doPost(e) {
+  var req;
+  try { req = JSON.parse(e.postData.contents); } catch (err) { return json_({ ok: false, error: 'bad_request' }); }
+  var key = PropertiesService.getScriptProperties().getProperty('KEY');
+  if (!key || !req || req.key !== key) return json_({ ok: false, error: 'bad_key' });
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return json_({ ok: false, error: 'busy' });
+  try {
+    if (req.action === 'slip') return json_(addSlip_(String(req.text || '')));
+    if (req.action === 'sync') {
+      (req.ops || []).forEach(applyOp_);
+      return json_({ ok: true, state: state_() });
+    }
+    return json_({ ok: false, error: 'unknown_action' });
+  } catch (err) {
+    console.error(err);
+    return json_({ ok: false, error: 'server', message: String(err && err.message || err) });
+  } finally {
+    SpreadsheetApp.flush();
+    lock.releaseLock();
+  }
+}
+
+function json_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ---------- อ่านและเขียนชีต ---------- */
+
+function open_(k) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet(), t = TABS[k];
+  var sh = ss.getSheetByName(t.name);
+  if (!sh) throw new Error('ไม่พบแท็บ "' + t.name + '"');
+  var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+  var at = {};
+  Object.keys(t.cols).forEach(function (c) {
+    at[c] = head.indexOf(t.cols[c]);
+    if (at[c] < 0) throw new Error('แท็บ "' + t.name + '" ไม่มีคอลัมน์ "' + t.cols[c] + '"');
+  });
+  return { sh: sh, at: at, width: head.length, tz: ss.getSpreadsheetTimeZone() };
+}
+
+function read_(k) {
+  var o = open_(k), n = o.sh.getLastRow() - 1;
+  if (n < 1) return [];
+  return o.sh.getRange(2, 1, n, o.width).getValues().map(function (v, i) {
+    var r = { _row: i + 2 };
+    Object.keys(o.at).forEach(function (c) {
+      var x = v[o.at[c]];
+      if (x instanceof Date) x = Utilities.formatDate(x, o.tz, 'yyyy-MM-dd HH:mm');
+      r[c] = NUM_COLS[c] ? (x === '' ? null : Number(x)) : String(x);
+    });
+    return r;
+  });
+}
+
+/** เขียนเฉพาะช่องที่ส่งมา ช่องอื่นคงเดิม ถ้าไม่เจอแถวเดิมจะเพิ่มแถวใหม่ */
+function put_(k, row, match) {
+  var o = open_(k), found = read_(k).filter(match)[0];
+  var r = found ? found._row : Math.max(o.sh.getLastRow(), 1) + 1;
+  if (r > o.sh.getMaxRows()) o.sh.insertRowsAfter(o.sh.getMaxRows(), 50);
+  Object.keys(o.at).forEach(function (c) {
+    if (!(c in row)) return;
+    var v = row[c], fmt = '@';
+    if (NUM_COLS[c]) {
+      fmt = c === 'order' ? '0' : '#,##0.00';
+      v = v === null || v === '' || !isFinite(v) ? '' : Number(v);
+    } else if (DATE_COLS[c]) {
+      fmt = 'yyyy-mm-dd hh:mm';
+      v = /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(v) ? Utilities.parseDate(v, o.tz, 'yyyy-MM-dd HH:mm') : '';
+    } else {
+      v = String(v === null || v === undefined ? '' : v).slice(0, 4000);
+      if (/^[=+]/.test(v)) v = ' ' + v; // กันไม่ให้ข้อความกลายเป็นสูตร
+    }
+    o.sh.getRange(r, o.at[c] + 1).setNumberFormat(fmt).setValue(v);
+  });
+}
+
+function now_() {
+  return Utilities.formatDate(new Date(), SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'yyyy-MM-dd HH:mm');
+}
+
+function byId_(id) { return function (r) { return r.id === id; }; }
+
+function applyOp_(op) {
+  var w = op.row || {};
+  if (op.op === 'tx' && w.id) { w.at = now_(); w.del = ''; put_('tx', w, byId_(w.id)); }
+  else if (op.op === 'txdel' && op.id) { if (read_('tx').some(byId_(op.id))) put_('tx', { del: 'ใช่', at: now_() }, byId_(op.id)); }
+  else if (op.op === 'slip' && op.id) { if (read_('slip').some(byId_(op.id))) put_('slip', { status: op.status }, byId_(op.id)); }
+  else if (op.op === 'goal' && w.id) { w.closed = ''; put_('goal', w, byId_(w.id)); }
+  else if (op.op === 'goaldel' && op.id) { if (read_('goal').some(byId_(op.id))) put_('goal', { closed: 'ใช่' }, byId_(op.id)); }
+  else if (op.op === 'cat' && w.name) put_('cat', w, function (r) { return r.type === w.type && r.name === w.name; });
+  else if (op.op === 'shop' && w.name) { w.at = now_(); put_('shop', w, function (r) { return r.name === w.name && r.type === w.type; }); }
+  else if (op.op === 'me') PropertiesService.getScriptProperties().setProperty('ME', JSON.stringify(op.names || []));
+}
+
+function me_() {
+  return JSON.parse(PropertiesService.getScriptProperties().getProperty('ME') || '[]');
+}
+
+function state_() {
+  function clean(rows, drop) {
+    return rows.map(function (r) { delete r._row; drop.forEach(function (c) { delete r[c]; }); return r; });
+  }
+  return {
+    tx: clean(read_('tx').filter(function (r) { return r.id && !r.del; }), ['del', 'at']),
+    slips: clean(read_('slip').filter(function (r) { return r.id && r.status === WAIT; }), ['text', 'status']),
+    goals: clean(read_('goal').filter(function (r) { return r.id && !r.closed; }), ['closed']),
+    cats: clean(read_('cat').filter(function (r) { return r.name; }), []),
+    me: me_()
+  };
+}
+
+/* ---------- สลิป ---------- */
+
+function addSlip_(text) {
+  text = text.trim();
+  if (!text) return { ok: true, result: 'empty' };
+  var s = parseSlip(text, new Date());
+  var hash = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text.replace(/\s+/g, ''), Utilities.Charset.UTF_8)
+    .map(function (b) { return ((b + 256) % 256).toString(16).replace(/^(.)$/, '0$1'); }).join('').slice(0, 24);
+  s.id = 's-' + hash;
+  var same = function (r) { return r.id === s.id || (s.ref && r.ref === s.ref); };
+  if (read_('slip').some(same) || read_('tx').some(same)) return { ok: true, result: 'duplicate' };
+  s.type = slipType(s, me_());
+  var who = s.type === 'รับ' ? s.from : s.to;
+  var known = read_('shop').filter(function (r) { return r.name === who && r.type === s.type; })[0];
+  s.cat = s.type === 'ย้ายเงิน' ? '' : known ? known.cat : '';
+  s.at = now_(); s.text = text; s.status = WAIT;
+  put_('slip', s, byId_(s.id));
+  return { ok: true, result: s.amount ? 'added' : 'added_no_amount' };
+}
+
+/** แยกข้อความจากสลิป ไม่ผูกกับธนาคารใดธนาคารหนึ่ง */
+function parseSlip(text, now) {
+  var digits = { '๐': 0, '๑': 1, '๒': 2, '๓': 3, '๔': 4, '๕': 5, '๖': 6, '๗': 7, '๘': 8, '๙': 9 };
+  text = text.replace(/[๐-๙]/g, function (d) { return digits[d]; }).replace(/\u0e4d\u0e32/g, '\u0e33').replace(/\u00a0/g, ' ');
+  var lines = text.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(String);
+  return {
+    amount: slipAmount_(lines),
+    date: slipDate_(text, now),
+    ref: slipRef_(lines),
+    from: slipNames_(lines)[0] || '',
+    to: slipNames_(lines)[1] || ''
+  };
+}
+
+function slipAmount_(lines) {
+  var best = null;
+  var bad = /ค่าธรรมเนียม|คงเหลือ|\bfee\b|balance/i, good = /จ.?นวน|ยอด|amount|total/i;
+  lines.forEach(function (l, i) {
+    var re = /(^|[^\d.,])(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})(?![\d.])/g, m;
+    while ((m = re.exec(l))) {
+      var v = Number(m[2].replace(/,/g, '') + '.' + m[3]);
+      if (!v) continue;
+      var near = l + ' ' + (i ? lines[i - 1] : ''), score = 0;
+      if (good.test(near)) score += 3;
+      if (/บาท|THB|฿|baht/i.test(l)) score += 2;
+      if (bad.test(l)) score -= 6; else if (i && bad.test(lines[i - 1])) score -= 1;
+      if (/\d\.\d{2}\s*(น\.|น$)/.test(l)) score -= 8; // เวลาแบบ 12.18 น.
+      if (!best || score > best.score || (score === best.score && v > best.v)) best = { v: v, score: score };
+    }
+  });
+  return best && best.score > -5 ? best.v : null;
+}
+
+function slipDate_(text, now) {
+  var TH = ['มค', 'กพ', 'มีค', 'เมย', 'พค', 'มิย', 'กค', 'สค', 'กย', 'ตค', 'พย', 'ธค'];
+  var FULL = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+  var EN = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  var d, mo, y, m;
+  if ((m = text.match(/(?:^|\D)(\d{1,2})\s*([ก-ฮ][ก-๙.\s]{1,12}?[ก-๙.])\s*(\d{4}|\d{2})(?!\d)/))) {
+    var w = m[2].replace(/[.\s]/g, '');
+    mo = TH.indexOf(w); if (mo < 0) mo = FULL.indexOf(w);
+    d = +m[1]; y = m[3];
+  }
+  if (!(mo >= 0) && (m = text.match(/(?:^|\D)(\d{1,2})[\s-]*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?[\s,-]*(\d{4}|\d{2})(?!\d)/i))) {
+    d = +m[1]; mo = EN.indexOf(m[2].toLowerCase()); y = m[3];
+  }
+  if (!(mo >= 0) && (m = text.match(/(?:^|\D)(\d{1,2})[\/-](\d{1,2})[\/-](\d{4}|\d{2})(?!\d)/))) { d = +m[1]; mo = +m[2] - 1; y = m[3]; }
+  if (!(mo >= 0 && mo < 12) || d < 1 || d > 31) return '';
+  var Y = +y, cur = now.getFullYear();
+  if (y.length === 2) { var be = Y + 2500 - 543, ce = Y + 2000; Y = Math.abs(be - cur) <= Math.abs(ce - cur) ? be : ce; }
+  else if (Y > 2400) Y -= 543;
+  var t = text.match(/(?:^|[^\d:])([01]?\d|2[0-3]):([0-5]\d)(?!\d)/) || text.match(/(?:^|[^\d.,])([01]?\d|2[0-3])\.([0-5]\d)\s*น/);
+  function p(n) { return ('0' + n).slice(-2); }
+  return Y + '-' + p(mo + 1) + '-' + p(d) + ' ' + (t ? p(+t[1]) + ':' + t[2] : '00:00');
+}
+
+function slipRef_(lines) {
+  var label = /อ้างอิง|เลขที่รายการ|เลขที่ทำรายการ|รหัสรายการ|\bref\b|reference|transaction/i, i, m;
+  function token(s) { m = s.match(/[A-Za-z0-9]{10,40}/g); return m && m.filter(function (x) { return (x.match(/\d/g) || []).length >= 6; })[0]; }
+  for (i = 0; i < lines.length; i++) if (label.test(lines[i])) {
+    var hit = token(lines[i]) || token(lines[i + 1] || '') || token(lines[i + 2] || '');
+    if (hit) return hit;
+  }
+  var all = lines.map(token).filter(function (x) { return x && x.length >= 15; });
+  return all[0] || '';
+}
+
+function slipNames_(lines) {
+  var noise = /สำเร็จ|ธนาคาร|ธ\.|ค่าธรรมเนียม|จ.?นวน|บาท|อ้างอิง|เลขที่|รหัส|บันทึก|สแกน|ตรวจสอบ|สลิป|คงเหลือ|วันที่|เวลา|พร้อมเพย์|วอลเล็ท|บัญชี|ออมสิน|กสิกร|ไทยพาณิชย์|กรุงเทพ|กรุงไทย|กรุงศรี|ทหารไทย|ธนชาต|bank|prompt ?pay|success|transfer|amount|fee|ref|scan|verify|date|thb|wallet|k\+|scb|ktb|ttb|kbank|bbl|bay\b|gsb|krungthai|krungsri|next|make by/i;
+  var out = [];
+  lines.forEach(function (l) {
+    var titled = /^(จาก|ไปยัง|ไปที่|ถึง|ผู้โอน|ผู้รับ(เงิน)?|from|to)?\s*:?\s*(นาย|นางสาว|นาง|น\.\s?ส\.|ด\.ช\.|ด\.ญ\.|บจก\.?|บมจ\.?|บริษัท|หจก\.?|ร้าน|mr\.?\s|mrs\.?\s|ms\.?\s|miss\s)/i.test(l);
+    var n = l.replace(/^(จาก|ไปยัง|ไปที่|ถึง|ผู้โอน|ผู้รับ(เงิน)?|from|to)\s*:?\s*/i, '').trim();
+    if (!n || n.length > 60 || (!titled && noise.test(n))) return;
+    if ((n.match(/[A-Za-zก-ฮ]/g) || []).length < 3) return;
+    if (/[xX*•]{2,}|\d{4,}|\d:\d\d|\d{1,2}\s*[ก-ฮ]{1,2}\.\s*[ก-ฮ]/.test(n)) return;
+    if (/^\d{1,2}\s/.test(n) && slipDate_(n, new Date())) return;
+    out.push(n.replace(/\s+/g, ' '));
+  });
+  return out;
+}
+
+/** เทียบชื่อแบบตัดคำนำหน้า เพราะสลิปมักย่อนามสกุล เช่น "นาย สมชาย ใ" */
+function isMe(name, me) {
+  function core(s) { return String(s).toLowerCase().replace(/^(นางสาว|นาย|นาง|น\.\s?ส\.|mrs\.?\s|mr\.?\s|ms\.?\s|miss\s)\s*/i, '').trim(); }
+  var a = core(name).split(/\s+/);
+  return !!a[0] && me.some(function (x) {
+    var b = core(x).split(/\s+/);
+    if (!b[0] || a[0] !== b[0]) return false;
+    if (!a[1] || !b[1]) return true;
+    var s = a[1].replace(/[.*xX]+$/, ''), t = b[1];
+    return t.indexOf(s) === 0 || s.indexOf(t) === 0;
+  });
+}
+
+function slipType(s, me) {
+  var from = isMe(s.from, me), to = isMe(s.to, me);
+  return from && to ? 'ย้ายเงิน' : to ? 'รับ' : 'จ่าย';
+}

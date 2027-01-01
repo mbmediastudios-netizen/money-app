@@ -1,0 +1,401 @@
+'use strict';
+/* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
+
+/* ---------- เก็บในเครื่อง ---------- */
+const P = 'money.';
+const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
+const set = (k, v) => { try { localStorage.setItem(P + k, JSON.stringify(v)); return true; } catch { return false; } };
+const del = k => { try { localStorage.removeItem(P + k); } catch {} };
+
+const CATS = { 'จ่าย': ['อาหาร', 'เดินทาง', 'ที่พัก', 'ของใช้', 'ช้อปปิ้ง', 'บิลค่าน้ำไฟ', 'สุขภาพ', 'บันเทิง', 'อื่น ๆ'], 'รับ': ['เงินเดือน', 'ฟรีแลนซ์', 'ขายของ', 'โบนัส', 'อื่น ๆ'] };
+const blank = () => ({ tx: [], slips: [], goals: [], me: [], cats: Object.entries(CATS).flatMap(([type, xs]) => xs.map((name, i) => ({ type, name, budget: null, order: i + 1 }))) });
+
+let S = get('cache', null) || blank();
+let queue = get('queue', []);
+let sync = { busy: false, error: '', again: false };
+let V = { page: 'home', month: '', q: '', f: 'ทั้งหมด' };
+let locked = !!get('pin', null), hiddenAt = 0;
+
+/* ---------- เครื่องมือเล็ก ๆ ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = p => p + '-' + Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint8Array(10)), b => b.toString(16).padStart(2, '0')).join('');
+const round = n => Math.round(n * 100) / 100;
+const num = n => { n = round(Math.abs(n)); return n.toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 }); };
+const baht = n => (round(n) < 0 ? '−' : '') + '฿' + num(n);
+const M = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+const MF = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+const WD = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
+const p2 = n => String(n).padStart(2, '0');
+const now = () => { const d = new Date(); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+const thisMonth = () => now().slice(0, 7);
+const monthName = m => `${MF[+m.slice(5) - 1]} ${+m.slice(0, 4) + 543}`;
+const prevMonth = m => { const d = new Date(+m.slice(0, 4), +m.slice(5) - 2, 1); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}`; };
+const shortDate = s => s ? `${+s.slice(8, 10)} ${M[+s.slice(5, 7) - 1]}` : 'ไม่มีวันที่';
+const dayName = s => s ? `${WD[new Date(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)).getDay()]} ${shortDate(s)} ${+s.slice(0, 4) + 543}` : 'ไม่มีวันที่';
+const svg = (d, s = 24, w = 1.8) => `<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+const I = { back: 'M15 5l-7 7 7 7', next: 'M9 6l6 6-6 6', down: 'M6 9l6 6 6-6', home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', list: 'M5 6h14M5 12h14M5 18h9', plus: 'M12 5v14M5 12h14', flag: 'M5 21V4M5 5h13l-3 4 3 4H5', chart: 'M6 20v-7M12 20V5M18 20v-10', slip: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M18 7a2 2 0 11-4 0 2 2 0 014 0zM10 17a2 2 0 11-4 0 2 2 0 014 0z' };
+
+/* ---------- ข้อมูลและการซิงก์ ---------- */
+function apply(s, o) {
+  const put = (xs, row, same) => { const i = xs.findIndex(same); i < 0 ? xs.push({ ...row }) : (xs[i] = { ...xs[i], ...row }); };
+  const r = o.row;
+  if (o.op === 'tx') put(s.tx, r, x => x.id === r.id);
+  else if (o.op === 'txdel') s.tx = s.tx.filter(x => x.id !== o.id);
+  else if (o.op === 'slip') { s.slips = s.slips.filter(x => x.id !== o.id); if (o.status === 'รอตรวจ' && o.slip) s.slips.push(o.slip); }
+  else if (o.op === 'goal') put(s.goals, r, x => x.id === r.id);
+  else if (o.op === 'goaldel') s.goals = s.goals.filter(x => x.id !== o.id);
+  else if (o.op === 'cat') put(s.cats, r, x => x.type === r.type && x.name === r.name);
+  else if (o.op === 'me') s.me = o.names;
+}
+function commit(...ops) {
+  ops.forEach(o => apply(S, o));
+  queue.push(...ops);
+  const ok = set('queue', queue) && set('cache', S);
+  if (!ok) toast('พื้นที่ในเครื่องเต็ม รายการนี้อาจไม่ถูกบันทึก');
+  pull();
+}
+async function call(url, body) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 45000);
+  try {
+    const r = await fetch(url, { method: 'POST', body: JSON.stringify(body), signal: ctl.signal, redirect: 'follow', credentials: 'omit' });
+    const text = await r.text();
+    try { return JSON.parse(text); } catch { return { ok: false, error: 'not_app' }; }
+  } finally { clearTimeout(t); }
+}
+const ERR = { bad_key: 'รหัสเชื่อมต่อไม่ถูกต้อง', busy: 'ชีตกำลังถูกใช้งาน ลองใหม่อีกครั้ง', not_app: 'ลิงก์ตัวกลางยังเปิดไม่ถูกแบบ ตอน Deploy ต้องเลือก Who has access เป็น Anyone', offline: 'ต่อเน็ตไม่ได้ รายการรอส่งอยู่ในเครื่อง' };
+const errText = r => ERR[r.error] || r.message || 'เชื่อมต่อไม่สำเร็จ ลองใหม่อีกครั้ง';
+async function pull() {
+  const url = get('url', ''), key = get('key', '');
+  if (!url || !key) return;
+  if (sync.busy) { sync.again = true; return; }
+  sync.busy = true; sync.again = false;
+  const ops = queue.slice(0, 40);
+  let r;
+  try { r = await call(url, { key, action: 'sync', ops }); } catch { r = { ok: false, error: 'offline' }; }
+  sync.busy = false;
+  if (get('url', '') !== url || get('key', '') !== key) return;
+  if (r.ok) {
+    queue = queue.slice(ops.length);
+    S = r.state;
+    queue.forEach(o => apply(S, o));
+    set('queue', queue); set('cache', S); sync.error = '';
+    if (queue.length || sync.again) pull();
+  } else sync.error = errText(r);
+  // ไม่วาดทับหน้าที่กำลังพิมพ์อยู่
+  if (!locked && ['home', 'slips', 'list', 'savings', 'summary', 'settings'].includes(V.page) && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) render();
+}
+
+/* ---------- คำนวณ ---------- */
+const inMonth = m => S.tx.filter(t => t.date.startsWith(m));
+const sum = (xs, type) => round(xs.filter(t => t.type === type).reduce((a, t) => a + (t.amount || 0), 0));
+function totals(m) { const x = inMonth(m), inn = sum(x, 'รับ'), out = sum(x, 'จ่าย'), save = sum(x, 'เก็บ'); return { inn, out, save, left: round(inn - out - save) }; }
+function months() { const s = new Set(S.tx.map(t => t.date.slice(0, 7)).filter(Boolean)); s.add(thisMonth()); s.add(V.month); return [...s].filter(Boolean).sort().reverse(); }
+const catsOf = type => S.cats.filter(c => c.type === type).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+const saved = id => round(S.tx.filter(t => t.type === 'เก็บ' && t.goal === id).reduce((a, t) => a + t.amount, 0));
+const goalsSorted = () => S.goals.slice().sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+
+/* ---------- ชิ้นส่วนหน้าจอ ---------- */
+const TABS = [['home', 'หน้าแรก', I.home], ['list', 'รายการ', I.list], null, ['savings', 'เงินเก็บ', I.flag], ['summary', 'สรุป', I.chart]];
+const nav = () => `<nav aria-label="เมนูหลัก"><div>${TABS.map(t => t ? `<button data-go="${t[0]}" ${V.page === t[0] ? 'aria-current="page"' : ''}>${svg(t[2], 24, V.page === t[0] ? 2.2 : 1.8)}${t[1]}</button>` : `<button class="add" data-act="add" aria-label="จดรายการ">${svg(I.plus, 28, 2.4)}</button>`).join('')}</div></nav>`;
+const tabPage = h => `<div class="page tabs">${h}</div>${nav()}`;
+const sub = (title, h, to = 'home') => `<div class="page"><div class="head"><button class="icon back" data-go="${to}" aria-label="กลับ">${svg(I.back, 24, 2)}</button><h1>${title}</h1><span></span></div>${h}</div>`;
+const monthPick = () => `<label class="month">${monthName(V.month)}${svg(I.down, 18, 2)}<select data-change="month" aria-label="เลือกเดือน">${months().map(m => `<option value="${m}" ${m === V.month ? 'selected' : ''}>${monthName(m)}</option>`).join('')}</select></label>`;
+const big = s => `<div class="big ${s.length > 13 ? 's' : s.length > 9 ? 'm' : ''}">${s}</div>`;
+const amt = t => t.type === 'รับ' ? '+' + num(t.amount) : t.type === 'จ่าย' ? '−' + num(t.amount) : (t.amount < 0 ? '−' : '') + num(t.amount);
+function txRow(t, withDate) {
+  const label = t.type === 'เก็บ' ? (t.amount < 0 ? 'ถอนจากเงินเก็บ' : 'เงินเก็บ') : t.type === 'ย้ายเงิน' ? 'ย้ายเงิน' : t.cat;
+  return `<button class="tx" data-act="edit" data-id="${esc(t.id)}"><span class="grow"><span class="n" style="display:block">${esc(t.name || t.cat || t.type)}</span><span class="xs mut">${[label, withDate ? shortDate(t.date) : t.date.slice(11), t.src].filter(Boolean).map(esc).join(' · ')}</span></span><span class="a ${t.type === 'รับ' ? 'in' : ''}">${amt(t)}</span></button>`;
+}
+const newest = (a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id);
+function notice() {
+  if (!get('url', '')) return `<button class="set sm" data-go="connect" style="margin-top:12px"><span class="grow">ข้อมูลอยู่ในเครื่องนี้เท่านั้น<small>แตะเพื่อเชื่อมกับ Google Drive</small></span>${svg(I.next, 18, 2)}</button>`;
+  if (sync.error) return `<button class="set sm" data-act="retry" style="margin-top:12px"><span class="grow"><span class="over">${esc(sync.error)}</span><small>${queue.length ? `รอส่ง ${queue.length} รายการ · ` : ''}แตะเพื่อลองใหม่</small></span></button>`;
+  return '';
+}
+
+/* ---------- หน้าต่าง ๆ ---------- */
+const PAGES = {
+  home() {
+    const t = totals(V.month), base = Math.max(t.inn, t.out + Math.max(t.save, 0)), rows = inMonth(V.month).sort(newest).slice(0, 5);
+    const seg = (v, c) => v > 0 ? `<i style="flex:${v} 1 0;background:var(--${c})"></i>` : '';
+    return tabPage(`<div class="row between">${monthPick()}<button class="icon" style="margin-right:-10px" data-go="settings" aria-label="ตั้งค่า">${svg(I.gear)}</button></div>
+<h1 class="mut" style="font-size:15px;font-weight:400;margin-top:8px">${t.left < 0 ? 'ใช้เกินรายรับ' : 'เงินที่ใช้ได้'}</h1>${big(baht(t.left))}
+<div class="bar" role="img" aria-label="รายรับ ${num(t.inn)} ใช้ไป ${num(t.out)} เก็บ ${num(t.save)}">${base ? seg(t.out, 'spend') + seg(t.save, 'main') + seg(Math.max(t.left, 0), 'rest') : ''}</div>
+<div class="three"><div><span class="xs mut">รายรับ</span><b>${num(t.inn)}</b></div><div><span class="xs over">ใช้ไป</span><b>${num(t.out)}</b></div><div><span class="xs">เก็บ</span><b>${t.save < 0 ? '−' : ''}${num(t.save)}</b></div></div>
+${S.slips.length ? `<button class="banner" data-go="slips">${svg(I.slip)}<span class="grow">สลิปรอตรวจ ${S.slips.length} ใบ</span><span>ตรวจเลย</span></button>` : ''}${notice()}
+<div class="row between" style="margin-top:16px"><h2>ล่าสุด</h2>${rows.length ? '<button class="plain" data-go="list">ดูทั้งหมด</button>' : ''}</div>
+${rows.map(r => txRow(r, true)).join('') || '<p class="empty">ยังไม่มีรายการในเดือนนี้ แตะปุ่ม + เพื่อจดรายการแรก</p>'}`);
+  },
+  list() {
+    return tabPage(`<div class="row between"><h1 class="title">รายการ</h1>${monthPick()}</div>
+<input class="input" type="search" style="margin-top:10px" aria-label="ค้นหารายการ" placeholder="ค้นหาร้าน หมวด หรือยอดเงิน" value="${esc(V.q)}" data-input="q">
+<div class="chips">${['ทั้งหมด', 'จ่าย', 'รับ', 'เก็บ'].map(f => `<button class="chip" data-act="filter" data-v="${f}" aria-pressed="${V.f === f}">${f}</button>`).join('')}</div><div id="rows">${listRows()}</div>`);
+  },
+  slips() {
+    const q = S.slips.slice().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    if (!q.length) return sub('สลิปรอตรวจ', `<div style="margin-top:30vh;text-align:center"><div style="font-size:24px;font-weight:600">ตรวจครบแล้ว</div><p class="mut" style="margin-top:6px">สลิปใหม่จะมาเมื่อเสียบชาร์จครั้งหน้า</p></div>`);
+    return sub('สลิปรอตรวจ', `<p class="sm mut" style="margin-top:6px">รายการเหล่านี้ยังไม่นับรวมในยอด</p>${q.map(s => {
+      const d = slipDraft(s), ready = slipReady(d);
+      return `<section class="card"><div class="row between" style="align-items:baseline"><h2 style="overflow-wrap:anywhere">${esc(d.name || 'ไม่พบชื่อ')}</h2><span class="${d.type === 'รับ' ? 'in' : ''}" style="font-size:24px;font-weight:600;white-space:nowrap">${d.amount ? amt(d) : 'ไม่พบยอด'}</span></div>
+<div class="xs mut">${s.date ? `${shortDate(s.date)} ${s.date.slice(11)} น.` : 'ไม่พบวันที่ จะใช้วันเวลาปัจจุบัน'}</div>
+<div class="sm" style="margin-top:8px"><b style="font-weight:600">${esc(d.type === 'ย้ายเงิน' ? 'ย้ายเงิน' : d.cat)}</b> <span class="mut">${d.type === 'ย้ายเงิน' ? 'โอนระหว่างบัญชีคุณ ไม่นับเป็นรายจ่าย' : s.cat ? 'จำจากครั้งก่อน' : d.type === 'รับ' ? 'เงินเข้าบัญชีคุณ' : 'ยังไม่รู้จักร้านนี้'}</span></div>
+<div class="row" style="margin-top:12px;gap:8px">${ready ? `<button class="btn grow" data-act="slip-ok" data-id="${esc(s.id)}">ยืนยัน</button>` : ''}<button class="btn line ${ready ? '' : 'grow'}" style="${ready ? 'width:88px' : ''}" data-act="slip-edit" data-id="${esc(s.id)}">แก้ไข</button><button class="btn line" style="width:80px" data-act="slip-skip" data-id="${esc(s.id)}">ข้าม</button></div></section>`;
+    }).join('')}${q.filter(s => slipReady(slipDraft(s))).length > 1 ? '<button class="plain" style="width:100%;margin-top:14px;font-weight:600" data-act="slip-all">ยืนยันทั้งหมด</button>' : ''}`);
+  },
+  add() {
+    const d = V.draft, types = ['จ่าย', 'รับ', 'เก็บ'].concat(d.id || d.slip ? ['ย้ายเงิน'] : []), goals = goalsSorted();
+    const opts = d.type === 'เก็บ' ? goals.map(g => [g.id, g.name, d.goal === g.id]) : d.type === 'ย้ายเงิน' ? [] : catsOf(d.type).map(c => [c.name, c.name, d.cat === c.name]);
+    return sub(d.id ? 'แก้รายการ' : d.slip ? 'แก้สลิป' : d.out ? 'ถอนเงินเก็บ' : 'จดรายการ', `${d.out ? '' : `<div class="seg">${types.map(t => `<button data-act="type" data-v="${t}" aria-pressed="${d.type === t}">${t}</button>`).join('')}</div>`}
+<div id="amount" aria-live="polite" style="text-align:center;margin-top:10px">${big(draftAmount())}</div>
+<input class="input" style="margin-top:6px" maxlength="80" aria-label="ชื่อร้านหรือบันทึก" placeholder="ชื่อร้าน (ไม่ใส่ก็ได้)" value="${esc(d.name)}" data-input="name"><input class="input" style="margin-top:8px" type="datetime-local" aria-label="วันเวลา" value="${d.date.replace(' ', 'T')}" data-input="date">
+<div class="grid">${opts.map(o => `<button class="chip" data-act="pick" data-v="${esc(o[0])}" aria-pressed="${o[2]}">${esc(o[1])}</button>`).join('')}</div>
+${d.type === 'เก็บ' && !goals.length ? '<p class="sm mut" style="margin:4px 0 10px">ยังไม่มีเป้าเงินเก็บ</p><button class="btn line" data-act="goal-new">ตั้งเป้าแรก</button>' : ''}${d.type === 'ย้ายเงิน' ? '<p class="sm mut">โอนระหว่างบัญชีตัวเอง ไม่นับเป็นรายรับหรือรายจ่าย</p>' : ''}
+<div class="keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'].map(k => `<button data-act="key" data-v="${k}" ${k === '⌫' ? 'aria-label="ลบ"' : k === '.' ? 'aria-label="จุดทศนิยม"' : ''}>${k}</button>`).join('')}</div>
+<button class="btn save" style="margin-top:10px" data-act="save">${d.slip ? 'ยืนยัน' : 'บันทึก'}</button>${d.id ? '<button class="btn warn" style="margin-top:10px" data-act="delete">ลบรายการนี้</button>' : ''}`, d.from);
+  },
+  savings() {
+    const gs = goalsSorted(), all = round(S.tx.filter(t => t.type === 'เก็บ').reduce((a, t) => a + t.amount, 0)), m = thisMonth(), add = totals(m).save;
+    return tabPage(`<h1 class="title">เงินเก็บ</h1>${big(baht(all))}<div class="${add > 0 ? 'in' : 'mut'}" style="font-size:15px;font-weight:500">${add > 0 ? `เก็บเพิ่ม ${num(add)} ในเดือนนี้` : add < 0 ? `ถอนออก ${num(add)} ในเดือนนี้` : 'เดือนนี้ยังไม่ได้เก็บเพิ่ม'}</div><div style="margin-top:22px">
+${gs.map(g => { const h = saved(g.id), pc = g.target ? Math.max(0, Math.min(100, Math.floor(h / g.target * 100))) : 0; return `<button class="goal" data-act="goal" data-id="${esc(g.id)}"><span class="row between" style="align-items:baseline"><span style="font-size:18px;font-weight:600">${esc(g.name)}</span><span style="font-size:22px;font-weight:600">${pc}%</span></span><span class="meter" style="display:block"><i style="width:${pc}%"></i></span><span class="row between sm mut" style="margin-top:8px"><span>${h < 0 ? '−' : ''}${num(h)} จาก ${num(g.target || 0)}</span><span>${eta(g, h)}</span></span></button>`; }).join('') || '<p class="empty">ตั้งเป้าแรก เช่น เงินฉุกเฉิน หรือเที่ยว แล้วค่อย ๆ เก็บทีละนิด</p>'}</div>
+<div class="row" style="gap:8px;margin-top:8px">${gs.length ? '<button class="btn grow" data-act="save-more">เก็บเพิ่ม</button>' : ''}<button class="btn ${gs.length ? 'line' : ''} grow" data-act="goal-new">ตั้งเป้าใหม่</button></div>`);
+  },
+  goal() {
+    const g = V.goal;
+    return sub(g.isNew ? 'ตั้งเป้าใหม่' : 'เป้าเงินเก็บ', `<label class="field"><span>ชื่อเป้า</span><input class="input" maxlength="40" value="${esc(g.name)}" data-input="goalName" placeholder="เช่น เงินฉุกเฉิน"></label>
+<label class="field"><span>อยากเก็บให้ได้ (บาท)</span><input class="input" inputmode="decimal" value="${esc(g.target)}" data-input="goalTarget" placeholder="เช่น 20000"></label>
+<button class="btn" style="margin-top:20px" data-act="goal-save">บันทึกเป้า</button>
+${g.isNew ? '' : `<div class="row between" style="margin-top:28px"><h2>เก็บได้แล้ว</h2><b style="font-size:20px;font-weight:600">${baht(saved(g.id))}</b></div><div class="row" style="gap:8px;margin-top:12px"><button class="btn line grow" data-act="goal-in">เก็บเพิ่ม</button><button class="btn line grow" data-act="goal-out">ถอนออก</button></div><button class="btn warn" style="margin-top:28px" data-act="goal-del">ลบเป้านี้</button><p class="sm mut" style="margin-top:8px">รายการเงินเก็บที่เคยจดไว้จะยังอยู่</p>`}`, g.from);
+  },
+  summary() {
+    const m = V.month, pm = prevMonth(m), t = totals(m), p = totals(pm), by = mo => inMonth(mo).filter(x => x.type === 'จ่าย').reduce((a, x) => (a[x.cat] = round((a[x.cat] || 0) + x.amount), a), {});
+    const a = by(m), b = by(pm), budget = Object.fromEntries(catsOf('จ่าย').map(c => [c.name, c.budget])), names = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort((x, y) => (a[y] || 0) - (a[x] || 0)), max = Math.max(1, ...Object.values(a), ...Object.values(b)), diff = round(t.out - p.out);
+    return tabPage(`<div class="row between"><h1 class="title">สรุป</h1>${monthPick()}</div><div class="mut" style="margin-top:6px;font-size:15px">ใช้ไป</div>${big(baht(t.out))}
+<div class="mut" style="font-size:15px">${!p.out ? 'ยังไม่มีข้อมูลเดือนก่อนให้เทียบ' : diff > 0 ? `มากกว่าเดือนก่อน ${num(diff)}` : diff < 0 ? `น้อยกว่าเดือนก่อน ${num(diff)}` : 'เท่ากับเดือนก่อน'}</div>
+${names.length ? `<div class="key row xs mut" style="gap:18px;margin:14px 0 10px"><span><i></i>${MF[+m.slice(5) - 1]}</span><span><i class="p"></i>${MF[+pm.slice(5) - 1]}</span></div>` : ''}
+${names.map(n => { const v = a[n] || 0, w = b[n] || 0, bu = budget[n], over = bu && v > bu; return `<div class="cmp"><div class="row between"><span style="font-weight:500">${esc(n || 'ไม่ระบุหมวด')}</span><span style="font-size:17px;font-weight:600">${num(v)}</span></div><i aria-hidden="true" style="width:${v / max * 100}%"></i><i aria-hidden="true" style="width:${w / max * 100}%"></i><div class="xs ${over ? 'over' : 'mut'}" style="margin-top:4px;${over ? 'font-weight:600' : ''}">${bu ? (over ? `เกินงบ ${num(v - bu)} (งบ ${num(bu)})` : v === bu ? `ตามงบ ${num(bu)}` : `เหลืองบ ${num(bu - v)}`) : `เดือนก่อน ${num(w)}`}</div></div>`; }).join('') || '<p class="empty" style="margin-top:16px">ยังไม่มีรายจ่ายในเดือนนี้</p>'}
+<button class="btn line" style="margin-top:14px" data-go="budget">ตั้งงบรายหมวด</button>`);
+  },
+  settings() {
+    const th = get('theme', 'auto'), L = '<b><i></i><i></i><i></i><i></i></b>', D = '<b class="d"><i></i><i></i><i></i><i></i></b>', n = catsOf('จ่าย').filter(c => c.budget).length;
+    const t = (k, l, pic) => `<button data-act="theme" data-v="${k}" aria-pressed="${th === k}"><span class="pic" aria-hidden="true">${pic}</span>${l}</button>`;
+    const r = (go, l, d) => `<button class="set" data-go="${go}"><span class="grow">${l}<small>${d}</small></span>${svg(I.next, 18, 2)}</button>`;
+    const st = !get('url', '') ? 'ยังไม่ได้เชื่อม' : sync.error ? esc(sync.error) : queue.length ? `รอส่ง ${queue.length} รายการ` : 'เชื่อมแล้ว';
+    return sub('ตั้งค่า', `<h2 style="margin-top:20px">หน้าจอ</h2><div class="themes">${t('light', 'สว่าง', L)}${t('dark', 'มืด', D)}${t('auto', 'ตามเครื่อง', L + D.replace('"d"', '"d half"'))}</div>
+<h2 style="margin:30px 0 10px">ข้อมูล</h2>${r('connect', 'Google Drive', st)}${r('guide', 'อ่านสลิปตอนชาร์จ', 'วิธีตั้งคำสั่งลัดบน iPhone')}${r('me', 'ชื่อบัญชีของฉัน', S.me.length ? esc(S.me.join(', ')) : 'ใช้แยกเงินเข้า เงินออก และการย้ายเงิน')}${r('budget', 'งบและหมวด', n ? `ตั้งงบไว้ ${n} หมวด` : 'ยังไม่ได้ตั้งงบ')}
+<h2 style="margin:30px 0 10px">ความปลอดภัย</h2>${get('pin', null) ? `<button class="set" data-act="pin-off"><span class="grow">ปิด PIN<small>ตอนนี้ต้องใส่ PIN ทุกครั้งที่เปิดแอป</small></span></button>` : `<button class="set" data-act="pin-on"><span class="grow">ตั้ง PIN<small>ขอ PIN 4 หลักทุกครั้งที่เปิดแอป</small></span>${svg(I.next, 18, 2)}</button>`}`);
+  },
+  connect() {
+    const on = !!get('url', '');
+    return sub('Google Drive', `<p style="margin-top:12px">ใส่ลิงก์ตัวกลางและรหัสที่ได้จาก Apps Script ทั้งสองอย่างเก็บไว้ในเครื่องนี้เท่านั้น อย่าส่งให้คนอื่น</p>
+<label class="field"><span>ลิงก์ตัวกลาง</span><input class="input" type="url" autocapitalize="off" autocorrect="off" spellcheck="false" id="c-url" value="${esc(get('url', ''))}" placeholder="https://script.google.com/…/exec"></label>
+<label class="field"><span>รหัสเชื่อมต่อ</span><input class="input" type="password" autocomplete="off" id="c-key" value="${esc(get('key', ''))}"></label>
+<p id="c-msg" class="sm over" role="alert" style="min-height:21px;margin-top:10px"></p><button class="btn" data-act="connect">${on ? 'บันทึกและตรวจสอบ' : 'เชื่อมต่อ'}</button>
+${on ? '<button class="btn warn" style="margin-top:10px" data-act="disconnect">เลิกเชื่อมเครื่องนี้</button><p class="sm mut" style="margin-top:8px">ข้อมูลใน Google Sheet จะยังอยู่ครบ</p>' : ''}`, 'settings');
+  },
+  guide() {
+    const on = !!get('url', '');
+    return sub('อ่านสลิปตอนชาร์จ', `<p style="margin-top:12px">ทำครั้งเดียวในแอปคำสั่งลัด (Shortcuts) บน iPhone</p>
+${on ? '<div class="row" style="gap:8px;margin-top:14px"><button class="btn line grow" data-act="copy" data-v="url">คัดลอกลิงก์</button><button class="btn line grow" data-act="copy" data-v="key">คัดลอกรหัส</button></div>' : '<p class="over sm" style="margin-top:10px">เชื่อม Google Drive ก่อน แล้วปุ่มคัดลอกลิงก์กับรหัสจะขึ้นที่นี่</p>'}
+<ol class="steps"><li>ในแอปรูปภาพ สร้างอัลบั้มชื่อ <b>สลิป</b></li><li>เปิดคำสั่งลัด ไปที่แท็บ<b>การทำงานอัตโนมัติ</b> (Automation) กด + แล้วเลือก<b>เครื่องชาร์จ</b> (Charger)</li><li>เลือก<b>เชื่อมต่ออยู่</b> (Is Connected) และ<b>เรียกใช้ทันที</b> (Run Immediately)</li><li>เพิ่ม <b>Find Photos</b> ตั้ง Album เป็น สลิป เพิ่มเงื่อนไข Date Taken อยู่ใน 7 วันล่าสุด</li><li>เพิ่ม <b>Repeat with Each</b> ให้วนทุกรูป</li><li>ในวงวน เพิ่ม <b>Extract Text from Image</b> ใช้ Repeat Item</li><li>ต่อด้วย <b>Get Contents of URL</b> วางลิงก์ เลือก Method เป็น POST และ Request Body เป็น JSON แล้วเพิ่มช่องแบบ Text 3 ช่อง:<br>key = รหัสที่คัดลอก<br>action = slip<br>text = Extracted Text</li><li>กดเล่นเพื่อลอง แล้วกลับมาดูที่สลิปรอตรวจ</li></ol>
+<p class="sm mut">รูปเดิมถูกส่งซ้ำได้ ระบบจะข้ามให้เอง ตัวรูปไม่ถูกส่งออกจากเครื่อง ส่งเฉพาะข้อความที่อ่านได้</p>`, 'settings');
+  },
+  me() {
+    return sub('ชื่อบัญชีของฉัน', `<p style="margin-top:12px">ใส่ชื่อ นามสกุล แบบที่ขึ้นในสลิป บรรทัดละชื่อ ถ้าบางธนาคารแสดงเป็นภาษาอังกฤษ ให้ใส่เพิ่มอีกบรรทัด</p><label class="field"><span>ชื่อ</span><textarea class="input" id="me" placeholder="สมชาย ใจดี&#10;Somchai Jaidee">${esc(S.me.join('\n'))}</textarea></label><button class="btn" style="margin-top:16px" data-act="me-save">บันทึก</button><p class="sm mut" style="margin-top:12px">ชื่อนี้มีผลกับสลิปที่เข้ามาหลังจากนี้</p>`, 'settings');
+  },
+  budget() {
+    return sub('งบและหมวด', `<p style="margin-top:12px">งบต่อเดือน เว้นว่างได้ถ้าไม่ต้องการตั้ง</p>${catsOf('จ่าย').map((c, i) => `<label class="set"><span class="grow">${esc(c.name)}</span><input class="input" style="width:132px;text-align:right" inputmode="decimal" data-budget="${i}" value="${c.budget || ''}" placeholder="ไม่ตั้ง"></label>`).join('')}<button class="btn" style="margin-top:12px" data-act="budget-save">บันทึกงบ</button>
+<h2 style="margin-top:32px">เพิ่มหมวด</h2><div class="seg">${['จ่าย', 'รับ'].map(t => `<button data-act="cat-type" data-v="${t}" aria-pressed="${(V.catType || 'จ่าย') === t}">${t}</button>`).join('')}</div><div class="row" style="gap:8px;margin-top:10px"><input class="input grow" id="newcat" maxlength="24" aria-label="ชื่อหมวดใหม่" placeholder="ชื่อหมวดใหม่"><button class="btn line" style="width:88px" data-act="cat-add">เพิ่ม</button></div>`, 'settings');
+  }
+};
+function eta(g, h) {
+  if (!g.target) return ''; if (h >= g.target) return 'ครบแล้ว';
+  // เฉลี่ยจาก 3 เดือนล่าสุดที่มีการเก็บ
+  const by = {}; S.tx.forEach(t => { if (t.type === 'เก็บ' && t.goal === g.id) by[t.date.slice(0, 7)] = (by[t.date.slice(0, 7)] || 0) + t.amount; });
+  const last = Object.keys(by).sort().slice(-3).map(k => by[k]), avg = last.reduce((a, x) => a + x, 0) / (last.length || 1);
+  return avg > 0 ? `อีกราว ${Math.ceil((g.target - h) / avg)} เดือน` : `ขาดอีก ${num(g.target - h)}`;
+}
+function listRows() {
+  const q = V.q.trim().toLowerCase(), goal = Object.fromEntries(S.goals.map(g => [g.id, g.name]));
+  const rows = (q ? S.tx : inMonth(V.month)).filter(t => (V.f === 'ทั้งหมด' || t.type === V.f) && (!q || [t.name, t.cat, t.type, goal[t.goal], t.amount, num(t.amount)].join(' ').toLowerCase().includes(q))).sort(newest).slice(0, 300);
+  let day = null;
+  return (q ? '<p class="xs mut" style="margin-top:10px">ค้นหาจากทุกเดือน</p>' : '') + (rows.map(t => { const d = t.date.slice(0, 10), h = d !== day ? `<h2 class="day">${dayName(t.date)}</h2>` : ''; day = d; return h + txRow(t); }).join('') || `<p class="empty" style="margin-top:14px">${q ? 'ไม่พบรายการนี้ ลองใช้คำอื่น' : 'ยังไม่มีรายการ'}</p>`);
+}
+
+/* ---------- จดรายการและสลิป ---------- */
+function openDraft(o) {
+  const type = o.type || 'จ่าย';
+  V = { ...V, page: 'add', draft: { date: now(), name: '', cat: catsOf(type)[0]?.name || '', goal: goalsSorted()[0]?.id || '', v: '0', src: 'จดเอง', ref: '', note: '', from: V.page, ...o, type } };
+  render(true);
+}
+const draftAmount = () => { const [a, b] = V.draft.v.split('.'); return '฿' + Number(a).toLocaleString('en-US') + (b === undefined ? '' : '.' + b); };
+const slipDraft = s => { const type = s.type || 'จ่าย', names = catsOf(type).map(c => c.name); return { type, amount: s.amount || 0, name: (type === 'รับ' ? s.from : s.to) || '', cat: type === 'ย้ายเงิน' ? '' : names.includes(s.cat) ? s.cat : names.includes('อื่น ๆ') ? 'อื่น ๆ' : names[0] || '', date: s.date || now(), ref: s.ref || '' }; };
+const slipReady = d => d.amount > 0;
+const shopOp = t => t.name && t.cat && (t.type === 'จ่าย' || t.type === 'รับ') ? [{ op: 'shop', row: { name: t.name, type: t.type, cat: t.cat } }] : [];
+function confirmSlips(list) {
+  const ops = [], undo = [];
+  list.forEach(s => {
+    const row = { id: 't-' + s.id, goal: '', src: 'จากสลิป', note: '', ...slipDraft(s) };
+    ops.push({ op: 'tx', row }, { op: 'slip', id: s.id, status: 'ยืนยันแล้ว' });
+    undo.push({ op: 'txdel', id: row.id }, { op: 'slip', id: s.id, status: 'รอตรวจ', slip: s });
+  });
+  commit(...ops); render(); toast(list.length > 1 ? `ยืนยันแล้ว ${list.length} รายการ` : 'ยืนยันแล้ว', undo);
+}
+function saveDraft() {
+  const d = V.draft, a = round(Number(d.v));
+  if (!(a > 0)) return toast('ใส่จำนวนเงินก่อน');
+  if (d.type === 'เก็บ' && !d.goal) return toast('เลือกเป้าเงินเก็บก่อน');
+  if (!/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(d.date)) return toast('เลือกวันเวลาก่อน');
+  const g = S.goals.find(x => x.id === d.goal), isSave = d.type === 'เก็บ';
+  const row = { id: d.id || (d.slip ? 't-' + d.slip : uid('t')), date: d.date, type: d.type, amount: isSave && d.out ? -a : a, cat: isSave ? '' : d.type === 'ย้ายเงิน' ? '' : d.cat, name: d.name.trim() || (isSave ? g?.name || 'เงินเก็บ' : ''), goal: isSave ? d.goal : '', src: d.src, ref: d.ref, note: d.note };
+  const ops = [{ op: 'tx', row }];
+  if (d.slip) ops.push({ op: 'slip', id: d.slip, status: 'ยืนยันแล้ว' }, ...shopOp(row));
+  else if (d.src === 'จากสลิป') ops.push(...shopOp(row));
+  commit(...ops);
+  if (!d.slip && !V.q) V.month = row.date.slice(0, 7);
+  go(d.from === 'goal' ? 'savings' : d.from); toast('บันทึกแล้ว');
+}
+
+/* ---------- PIN ---------- */
+async function pinHash(pin, salt) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const b = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', iterations: 200000, salt: new TextEncoder().encode(salt) }, k, 256);
+  return Array.from(new Uint8Array(b), x => x.toString(16).padStart(2, '0')).join('');
+}
+let pin = { v: '', first: '', msg: '' };
+function pinPage() {
+  const title = locked ? 'ใส่ PIN' : pin.first ? 'ใส่ PIN อีกครั้ง' : 'ตั้ง PIN 4 หลัก';
+  return `<div class="page">${locked ? '<div style="height:12vh"></div>' : `<button class="icon back" data-act="pin-cancel" aria-label="กลับ">${svg(I.back, 24, 2)}</button><div style="height:6vh"></div>`}<h1 style="text-align:center;font-size:24px;font-weight:600">${title}</h1><div class="dots" role="img" aria-label="ใส่แล้ว ${pin.v.length} จาก 4 หลัก">${[0, 1, 2, 3].map(i => `<i class="${i < pin.v.length ? 'on' : ''}"></i>`).join('')}</div><p class="over" role="alert" style="text-align:center;min-height:24px">${pin.msg}</p><div class="keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'].map(k => k ? `<button data-act="pin" data-v="${k}" style="height:68px" ${k === '⌫' ? 'aria-label="ลบ"' : ''}>${k}</button>` : '<span></span>').join('')}</div>${locked ? '<button class="plain" style="width:100%;margin-top:20px" data-act="pin-forgot">ลืม PIN</button>' : ''}</div>`;
+}
+async function pinKey(k) {
+  if (pin.busy) return;
+  if (k === '⌫') pin.v = pin.v.slice(0, -1); else if (pin.v.length < 4) pin.v += k;
+  pin.msg = ''; render();
+  if (pin.v.length < 4) return;
+  pin.busy = true;
+  const v = pin.v;
+  if (locked) {
+    const p = get('pin', null), fails = get('fails', 0), ok = p && await pinHash(v, p.salt) === p.hash;
+    if (ok) { del('fails'); locked = false; pin = { v: '', first: '', msg: '' }; render(true); pull(); return; }
+    set('fails', fails + 1);
+    if (fails >= 4) { pin = { v: '', first: '', msg: 'ผิดหลายครั้ง รอ 30 วินาที', busy: true }; render(); setTimeout(() => { pin = { v: '', first: '', msg: '' }; if (locked) render(); }, 30000); return; }
+    pin = { v: '', first: '', msg: 'PIN ไม่ถูกต้อง' };
+  } else if (!pin.first) pin = { v: '', first: v, msg: '' };
+  else if (pin.first === v) {
+    const salt = uid('s'); set('pin', { salt, hash: await pinHash(v, salt) });
+    pin = { v: '', first: '', msg: '' }; go('settings'); toast('ตั้ง PIN แล้ว'); return;
+  } else pin = { v: '', first: '', msg: 'PIN ไม่ตรงกัน เริ่มใหม่อีกครั้ง' };
+  render();
+}
+
+/* ---------- วาดหน้าจอและรับการแตะ ---------- */
+function theme() {
+  const t = get('theme', 'auto'), dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  $('meta[name=theme-color]').content = dark ? '#0E1620' : '#F4F6F8';
+}
+function render(top) {
+  if (!V.month) V.month = thisMonth();
+  $('#app').innerHTML = locked || V.page === 'pin' ? pinPage() : PAGES[V.page]();
+  if (top) scrollTo(0, 0);
+}
+function go(page) { if (page === 'home' || page === 'savings') V.q = ''; V.page = page; render(true); }
+let toastT;
+function toast(msg, undo) {
+  const el = $('#toast'); clearTimeout(toastT);
+  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-act="undo">เลิกทำ</button>' : ''}`;
+  el.undo = undo; el.className = 'on'; toastT = setTimeout(() => { el.className = ''; el.undo = null; }, undo ? 6000 : 2600);
+}
+const money = s => { s = String(s).replace(/[,\s฿]/g, ''); return s === '' ? null : /^\d+(\.\d{1,2})?$/.test(s) ? Number(s) : NaN; };
+
+const ACT = {
+  add: () => openDraft({}),
+  edit: d => { const t = S.tx.find(x => x.id === d.id); if (t) openDraft({ ...t, v: String(Math.abs(t.amount)), out: t.type === 'เก็บ' && t.amount < 0 }); },
+  type: d => { const c = catsOf(d.v)[0]?.name || ''; Object.assign(V.draft, { type: d.v, cat: c, goal: V.draft.goal || goalsSorted()[0]?.id || '' }); render(); },
+  pick: d => { V.draft[V.draft.type === 'เก็บ' ? 'goal' : 'cat'] = d.v; render(); },
+  key: d => {
+    let v = V.draft.v, k = d.v;
+    if (k === '⌫') v = v.length > 1 ? v.slice(0, -1) : '0';
+    else if (k === '.') v = v.includes('.') ? v : v + '.';
+    else if (!/\.\d\d$/.test(v) && (v.includes('.') || v.length < 9)) v = v === '0' ? k : v + k;
+    V.draft.v = v; $('#amount').innerHTML = big(draftAmount());
+  },
+  save: saveDraft,
+  delete: () => { const t = S.tx.find(x => x.id === V.draft.id), from = V.draft.from; commit({ op: 'txdel', id: t.id }); go(from); toast('ลบแล้ว', [{ op: 'tx', row: t }]); },
+  undo: () => { const u = $('#toast').undo; $('#toast').className = ''; if (u) { commit(...u); render(); } },
+  filter: d => { V.f = d.v; render(); },
+  retry: () => { toast('กำลังลองใหม่'); pull(); },
+  'slip-ok': d => confirmSlips(S.slips.filter(s => s.id === d.id)),
+  'slip-all': () => confirmSlips(S.slips.filter(s => slipReady(slipDraft(s)))),
+  'slip-skip': d => { const s = S.slips.find(x => x.id === d.id); commit({ op: 'slip', id: s.id, status: 'ข้าม' }); render(); toast('ข้ามสลิปนี้แล้ว', [{ op: 'slip', id: s.id, status: 'รอตรวจ', slip: s }]); },
+  'slip-edit': d => { const s = S.slips.find(x => x.id === d.id), x = slipDraft(s); openDraft({ ...x, v: String(x.amount), slip: s.id, src: 'จากสลิป' }); },
+  'save-more': () => openDraft({ type: 'เก็บ' }),
+  'goal-new': () => { V.goal = { isNew: true, id: uid('g'), name: '', target: '', from: V.page === 'add' ? 'add' : 'savings' }; V.page = 'goal'; render(true); },
+  goal: d => { const g = S.goals.find(x => x.id === d.id); V.goal = { ...g, target: String(g.target || ''), from: 'savings' }; V.page = 'goal'; render(true); },
+  'goal-save': () => {
+    const g = V.goal, t = money(g.target);
+    if (!g.name.trim()) return toast('ใส่ชื่อเป้าก่อน'); if (!(t > 0)) return toast('ใส่ยอดเป้าหมายเป็นตัวเลข');
+    commit({ op: 'goal', row: { id: g.id, name: g.name.trim(), target: t, order: g.order || S.goals.length + 1 } });
+    if (g.from === 'add') V.draft.goal = g.id;
+    go(g.from); toast('บันทึกเป้าแล้ว');
+  },
+  'goal-in': () => openDraft({ type: 'เก็บ', goal: V.goal.id }),
+  'goal-out': () => openDraft({ type: 'เก็บ', goal: V.goal.id, out: true }),
+  'goal-del': () => { const g = S.goals.find(x => x.id === V.goal.id); commit({ op: 'goaldel', id: g.id }); go('savings'); toast('ลบเป้าแล้ว', [{ op: 'goal', row: g }]); },
+  theme: d => { set('theme', d.v); theme(); render(); },
+  connect: async () => {
+    const url = $('#c-url').value.trim(), key = $('#c-key').value.trim(), msg = t => { const e = $('#c-msg'); if (e) e.textContent = t; };
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) return msg('ลิงก์ต้องขึ้นต้นด้วย https://script.google.com/macros/s/ และลงท้ายด้วย /exec');
+    if (!key) return msg('ใส่รหัสเชื่อมต่อก่อน');
+    msg('กำลังตรวจสอบ');
+    let r; try { r = await call(url, { key, action: 'sync', ops: [] }); } catch { r = { ok: false, error: 'offline' }; }
+    if (!r.ok) return msg(r.error === 'offline' ? 'ติดต่อตัวกลางไม่ได้ ตรวจลิงก์และสัญญาณเน็ต' : errText(r));
+    set('url', url); set('key', key); sync.error = ''; go('settings'); toast('เชื่อมต่อแล้ว'); pull();
+  },
+  disconnect: () => { if (confirm(queue.length ? `มี ${queue.length} รายการที่ยังไม่ได้ส่งขึ้น Google Sheet และจะหายไป เลิกเชื่อมเลยไหม` : 'ลบรหัสและสำเนาข้อมูลออกจากเครื่องนี้ไหม')) { wipe(); go('home'); } },
+  copy: async d => { try { await navigator.clipboard.writeText(get(d.v, '')); toast('คัดลอกแล้ว'); } catch { toast('คัดลอกไม่ได้ ลองเปิดผ่าน Safari'); } },
+  'me-save': () => { commit({ op: 'me', names: $('#me').value.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 10) }); go('settings'); toast('บันทึกชื่อแล้ว'); },
+  'budget-save': () => {
+    const cs = catsOf('จ่าย'), vals = [...document.querySelectorAll('[data-budget]')].map(e => money(e.value));
+    if (vals.some(Number.isNaN)) return toast('งบต้องเป็นตัวเลข');
+    const ops = cs.map((c, i) => ({ c, b: vals[i] || null })).filter(x => (x.c.budget || null) !== x.b).map(x => ({ op: 'cat', row: { type: 'จ่าย', name: x.c.name, budget: x.b } }));
+    if (ops.length) commit(...ops); go('settings'); toast('บันทึกงบแล้ว');
+  },
+  'cat-type': d => { V.catType = d.v; document.querySelectorAll('[data-act=cat-type]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === d.v)); },
+  'cat-add': () => {
+    const type = V.catType || 'จ่าย', name = $('#newcat').value.trim();
+    if (!name) return toast('ใส่ชื่อหมวดก่อน'); if (catsOf(type).some(c => c.name === name)) return toast('มีหมวดนี้อยู่แล้ว');
+    commit({ op: 'cat', row: { type, name, budget: null, order: catsOf(type).length + 1 } }); render(); toast(`เพิ่มหมวด ${name} แล้ว`);
+  },
+  'pin-on': () => { pin = { v: '', first: '', msg: '' }; go('pin'); },
+  'pin-cancel': () => go('settings'),
+  'pin-off': () => { if (confirm('ปิด PIN ไหม')) { del('pin'); render(); } },
+  pin: d => pinKey(d.v),
+  'pin-forgot': () => { if (confirm(`ต้องลบรหัสเชื่อมต่อและสำเนาข้อมูลออกจากเครื่องนี้ แล้วเชื่อม Google Drive ใหม่${queue.length ? ` มี ${queue.length} รายการที่ยังไม่ได้ส่งและจะหายไป` : ''} ทำต่อไหม`)) { wipe(); del('pin'); del('fails'); locked = false; pin = { v: '', first: '', msg: '' }; go('home'); } }
+};
+function wipe() { ['url', 'key', 'cache', 'queue'].forEach(del); S = blank(); queue = []; sync.error = ''; }
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act],[data-go]');
+  if (!b || (locked && !/^pin/.test(b.dataset.act || ''))) return;
+  if (b.dataset.go) go(b.dataset.go); else ACT[b.dataset.act](b.dataset);
+});
+document.addEventListener('input', e => {
+  const k = e.target.dataset.input, v = e.target.value;
+  if (k === 'q') { V.q = v; $('#rows').innerHTML = listRows(); }
+  else if (k === 'name') V.draft.name = v;
+  else if (k === 'date') V.draft.date = v.replace('T', ' ').slice(0, 16);
+  else if (k === 'goalName') V.goal.name = v;
+  else if (k === 'goalTarget') V.goal.target = v;
+});
+document.addEventListener('change', e => { if (e.target.dataset.change === 'month') { V.month = e.target.value; render(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (get('pin', null) && Date.now() - hiddenAt > 60000) { locked = true; pin = { v: '', first: '', msg: '' }; render(true); }
+  else if (!locked) pull();
+});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', theme);
+addEventListener('online', () => { if (!locked) pull(); });
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+
+theme(); render(); if (!locked) pull();

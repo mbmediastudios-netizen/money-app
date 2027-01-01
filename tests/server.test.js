@@ -1,0 +1,103 @@
+// รัน: node --test tests/server.test.js      (ชื่อและเลขทั้งหมดเป็นข้อมูลสมมติ)
+const test = require('node:test'), assert = require('node:assert');
+const { makeServer } = require('./mock');
+
+const now = new Date('2027-01-01T12:00:00+07:00');
+const A = `โอนเงินสำเร็จ
+1 ม.ค. 70 12:18 น.
+นาย สมชาย ใ
+ธ.ตัวอย่าง
+xxx-x-x1234-x
+ร้านข้าวแกงทดสอบ
+ธ.อีกแห่ง
+xxx-x-x5678-x
+เลขที่รายการ:
+016001121812AOR01234
+จำนวน:
+1,185.50 บาท
+ค่าธรรมเนียม:
+0.00 บาท
+สแกนตรวจสอบสลิป`;
+const B = `จ่ายเงินสำเร็จ
+01 มกราคม 2570 - 15:02
+รหัสอ้างอิง: 202701015AbCdEfGh123
+จาก นางสาว สมหญิง ทดสอบ
+xxx-xxx123-4
+ไปยัง นาย สมชาย ใจดี
+จำนวนเงิน 1,200.00
+ค่าธรรมเนียม 15.00`;
+const C = `Transfer successful
+31 Dec 2026, 09:05
+Amount
+65.00 THB
+Fee 0.00 THB
+From
+MR. SOMCHAI JAIDEE
+To
+MRS. TEST SHOP
+Ref No.
+9876543210123456`;
+
+test('แยกข้อความสลิปหลายรูปแบบ', () => {
+  const { ctx } = makeServer(), p = t => JSON.parse(JSON.stringify(ctx.parseSlip(t, now)));
+  assert.deepEqual(p(A), { amount: 1185.5, date: '2027-01-01 12:18', ref: '016001121812AOR01234', from: 'นาย สมชาย ใ', to: 'ร้านข้าวแกงทดสอบ' });
+  assert.deepEqual(p(B), { amount: 1200, date: '2027-01-01 15:02', ref: '202701015AbCdEfGh123', from: 'นางสาว สมหญิง ทดสอบ', to: 'นาย สมชาย ใจดี' });
+  assert.deepEqual(p(C), { amount: 65, date: '2026-12-31 09:05', ref: '9876543210123456', from: 'MR. SOMCHAI JAIDEE', to: 'MRS. TEST SHOP' });
+});
+
+test('ยอดที่อ่านแยกคอลัมน์ ไม่หยิบค่าธรรมเนียม', () => {
+  const { ctx } = makeServer();
+  assert.equal(ctx.parseSlip('จำนวน:\nค่าธรรมเนียม:\n500.00 บาท\n0.00 บาท', now).amount, 500);
+  assert.equal(ctx.parseSlip('รูปแมว', now).amount, null);
+});
+
+test('รหัสผิดเข้าไม่ได้', () => {
+  const s = makeServer();
+  assert.equal(s.post({ key: 'x', action: 'sync' }).error, 'bad_key');
+  assert.equal(s.post({ action: 'sync' }).error, 'bad_key');
+  assert.equal(s.post('ไม่ใช่ json').error, 'bad_request');
+  assert.equal(s.key().length, 40);
+});
+
+test('สลิปซ้ำไม่เข้าซ้ำ แยกรับ จ่าย ย้ายเงิน และจำหมวด', () => {
+  const s = makeServer(), key = s.key(), slip = text => s.post({ key, action: 'slip', text }).result;
+  s.post({ key, action: 'sync', ops: [{ op: 'me', names: ['สมชาย ใจดี', 'Somchai Jaidee'] }, { op: 'shop', row: { name: 'ร้านข้าวแกงทดสอบ', type: 'จ่าย', cat: 'อาหาร' } }] });
+  assert.equal(slip(A), 'added');
+  assert.equal(slip(A), 'duplicate');
+  assert.equal(slip(A + '\nข้อความเกิน'), 'duplicate');
+  assert.equal(slip(B), 'added');
+  assert.equal(slip(C.replace('MRS. TEST SHOP', 'MR. SOMCHAI JAIDEE')), 'added');
+  const q = s.post({ key, action: 'sync' }).state.slips;
+  assert.deepEqual(q.map(x => x.type), ['จ่าย', 'รับ', 'ย้ายเงิน']);
+  assert.equal(q[0].cat, 'อาหาร');
+  assert.equal(q[0].text, undefined);
+  // ยืนยันแล้วส่งรูปเดิมมาอีก ต้องไม่กลับเข้ากล่อง
+  s.post({ key, action: 'sync', ops: [{ op: 'slip', id: q[0].id, status: 'ยืนยันแล้ว' }] });
+  assert.equal(slip(A), 'duplicate');
+  assert.equal(s.post({ key, action: 'sync' }).state.slips.length, 2);
+});
+
+test('คนชื่อเดียวกันแต่นามสกุลต่างไม่ใช่เรา', () => {
+  const { ctx } = makeServer();
+  assert.equal(ctx.isMe('นาย สมชาย ใ', ['สมชาย ใจดี']), true);
+  assert.equal(ctx.isMe('นาย สมชาย รักดี', ['สมชาย ใจดี']), false);
+  assert.equal(ctx.isMe('', ['สมชาย ใจดี']), false);
+});
+
+test('เพิ่ม แก้ ลบ กู้คืน และส่งซ้ำได้ผลเดิม', () => {
+  const s = makeServer(), key = s.key(), sync = (...ops) => s.post({ key, action: 'sync', ops }).state;
+  const row = { id: 't1', date: '2027-01-01 08:30', type: 'จ่าย', amount: 120, cat: 'อาหาร', name: '=HYPERLINK("x")', goal: '', src: 'จดเอง', ref: '0012345678901', note: '' };
+  let st = sync({ op: 'tx', row }, { op: 'tx', row });
+  assert.equal(st.tx.length, 1);
+  assert.equal(st.tx[0].date, '2027-01-01 08:30');
+  assert.equal(st.tx[0].ref, '0012345678901');
+  assert.ok(!st.tx[0].name.startsWith('='));
+  assert.equal(sync({ op: 'tx', row: { ...row, amount: 99.5 } }).tx[0].amount, 99.5);
+  assert.equal(sync({ op: 'txdel', id: 't1' }).tx.length, 0);
+  assert.equal(sync({ op: 'txdel', id: 'ไม่มี' }).tx.length, 0);
+  assert.equal(sync({ op: 'tx', row }).tx.length, 1);
+  st = sync({ op: 'goal', row: { id: 'g1', name: 'ฉุกเฉิน', target: 60000, order: 1 } }, { op: 'cat', row: { type: 'จ่าย', name: 'อาหาร', budget: 6000 } });
+  assert.equal(st.goals[0].target, 60000);
+  assert.equal(st.cats.find(c => c.name === 'อาหาร').budget, 6000);
+  assert.equal(sync({ op: 'goaldel', id: 'g1' }).goals.length, 0);
+});
