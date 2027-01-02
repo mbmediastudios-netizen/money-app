@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.39';
+const VERSION = '1.40';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -70,7 +70,7 @@ async function call(url, body) {
 }
 const ERR = { bad_key: 'รหัสเชื่อมต่อไม่ถูกต้อง', busy: 'ชีตกำลังถูกใช้งาน ลองใหม่อีกครั้ง', not_app: 'ลิงก์ตัวกลางยังเปิดไม่ถูกแบบ ตอน Deploy ต้องเลือก Who has access เป็น Anyone', offline: 'ต่อเน็ตไม่ได้ รายการรอส่งอยู่ในเครื่อง' };
 const errText = r => ERR[r.error] || r.message || 'เชื่อมต่อไม่สำเร็จ ลองใหม่อีกครั้ง';
-const LIVE = ['home', 'slips', 'list', 'savings', 'summary', 'settings', 'fixed', 'banks', 'ahead', 'safe', 'canada', 'billPick'];
+const LIVE = ['home', 'slips', 'list', 'savings', 'summary', 'settings', 'fixed', 'income', 'banks', 'ahead', 'safe', 'canada', 'billPick'];
 // ไม่วาดทับหน้าที่กำลังพิมพ์อยู่
 const canDraw = () => !locked && LIVE.includes(V.page) && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName);
 // แสดงสถานะเฉพาะตอนเปิดแอปหรือสั่งเอง รอบที่เช็กเบื้องหลังทำเงียบ ๆ
@@ -314,12 +314,25 @@ function tieOps(row, f, r, learn) {
 }
 const oldPaid = r => (r?.hits || []).filter(byHand).reduce((a, h) => round(a + h.amount), 0);
 // อ่านจากช่องที่พิมพ์อยู่เสมอ เพราะการซิงก์อาจเพิ่งทับค่าเดิม
-function readPlan() { const f = k => { const n = money($(`[data-input=plan-${k}]`).value); return n > 0 ? n : 0; }; S.plan = { ...S.plan, income: f('income'), save: f('save') }; }
+function readPlan() { const f = k => { const e = $(`[data-input=plan-${k}]`); if (!e) return S.plan?.[k] || 0; const n = money(e.value); return n > 0 ? n : 0; }; S.plan = { ...S.plan, income: f('income'), save: f('save') }; }
 const billView = () => V.bm || curRound(); // เดือนที่เปิดดูในหน้าบิล
+/** รายรับที่ใช้ได้ในรอบ m: เงินเดือน (ถ้ายังไม่เข้าใช้ยอดที่คาดไว้) + รายรับอื่นที่เข้ามาแล้ว เดือนหน้านับแค่เงินเดือน */
+function incomeOf(m) {
+  const cur = curRound(), p = S.plan || {}, from = addMonth(m, -1), plan = payOn() ? payFor(from) : p.income || 0;
+  if (m > cur) return { pay: plan, more: 0, wait: true, total: round(plan) };
+  const xs = inRound(m).filter(t => t.type === 'รับ'), pays = xs.filter(isSalary), wait = !pays.length && m === cur && !(payOn() && p.skip >= from);
+  const pay = pays.length ? sum(pays, 'รับ') : wait ? plan : 0, more = sum(xs.filter(t => !isSalary(t)), 'รับ');
+  return { pay, more, wait, total: round(pay + more) };
+}
+const incomeText = r => `เงินเดือน ${num(r.pay)}${r.wait ? ' (คาดไว้)' : ''}${r.more ? ` · รายรับอื่น ${num(r.more)}` : ''}`;
+function payNote() {
+  const p = S.plan || {}, r = incomeOf(curRound());
+  return !p.income ? 'ใช้คำนวณเงินใช้ต่อวันและแผนเดือนต่อไป' : !r.wait && r.pay && r.pay !== p.income ? `เดือนนี้เข้าจริง ${num(r.pay)} เดือนต่อไปคิดจาก ${num(p.income)}` : 'เดือนต่อไปคิดจากยอดนี้';
+}
 function planResult() {
-  const m = billView(), { est: total } = fixedStatus(m), p = S.plan || {}, rest = round((p.income || 0) - total - (p.save || 0)), days = dayGap(...roundOf(m));
-  if (!p.income) return '<p class="sm mut" style="margin-top:12px">ใส่รายได้ต่อเดือน เพื่อดูว่าใช้ได้วันละเท่าไร</p>';
-  return `<div class="row between" style="margin-top:16px"><span>${`${rest < 0 ? 'ขาด' : 'เหลือใช้'}เดือน${useName(m)}`}</span><b class="${rest < 0 ? 'over' : ''}" style="font-size:20px;font-weight:600">${num(rest)}</b></div>${rest > 0 ? `<div class="row between" style="margin-top:6px"><span>ใช้ได้เฉลี่ยวันละ</span><b class="in" style="font-size:24px;font-weight:600">${num(Math.floor(rest / days))}</b></div>` : '<p class="sm over" style="margin-top:6px">รายจ่ายประจำรวมเงินเก็บมากกว่ารายได้</p>'}`;
+  const m = billView(), { total } = fixedStatus(m), p = S.plan || {}, inn = incomeOf(m).total, rest = round(inn - total - (p.save || 0)), days = dayGap(...roundOf(m));
+  if (!inn) return '<p class="sm mut" style="margin-top:12px">ใส่เงินเดือนก่อน เพื่อดูว่าใช้ได้วันละเท่าไร</p>';
+  return `<div class="row between" style="margin-top:16px"><span>${rest < 0 ? 'ขาด' : 'เหลือใช้'}เดือน${useName(m)}</span><b class="${rest < 0 ? 'over' : ''}" style="font-size:20px;font-weight:600">${num(rest)}</b></div>${rest > 0 ? `<div class="row between" style="margin-top:6px"><span>ใช้ได้เฉลี่ยวันละ</span><b class="in" style="font-size:24px;font-weight:600">${num(Math.floor(rest / days))}</b></div>` : '<p class="sm over" style="margin-top:6px">รายจ่ายประจำรวมเงินเก็บมากกว่ารายรับ</p>'}`;
 }
 
 /* ยอดแต่ละธนาคาร = ยอดจริงที่ตั้งไว้ + เงินเข้า − เงินออก หลังเวลาที่ตั้ง */
@@ -347,7 +360,7 @@ const selfPaid = () => S.tx.filter(t => t.type === 'จ่าย' && t.src === '
 
 /** งบใช้ต่อวัน: ไม่นับบิลประจำเดือน (หักไว้แล้ว) และการโอนหาตัวเอง */
 function dayBudget() {
-  const m = curRound(), [start, end] = roundOf(m), st = fixedStatus(m), p = S.plan || {}, rest = (p.income || 0) - st.total - (p.save || 0), days = dayGap(start, end);
+  const m = curRound(), [start, end] = roundOf(m), st = fixedStatus(m), p = S.plan || {}, rest = incomeOf(m).total - st.total - (p.save || 0), days = dayGap(start, end);
   if (!p.income || rest <= 0) return null;
   const skip = new Set([...st.used, ...selfPaid().map(t => t.id)]), day = now().slice(0, 10), ahead = dayGap(day, end) - 1;
   const all = inRound(m).filter(t => t.type === 'จ่าย' && !skip.has(t.id) && t.date.slice(0, 10) <= day), add = xs => round(xs.reduce((a, t) => a + t.amount, 0));
@@ -601,7 +614,7 @@ const PAGES = {
     return tabPage(`<div class="row between">${monthPick()}<span class="grow"></span><button class="icon" style="margin-right:-10px" data-go="settings" aria-label="ตั้งค่า">${svg(I.gear)}</button></div>
 <div class="row between" style="margin-top:8px"><h1 class="mut" style="font-size:15px;font-weight:400">${t.left < 0 ? 'ใช้เกินรายรับ' : 'เงินที่ใช้ได้'}</h1><span id="status" class="xs mut" role="status">${status()}</span></div>${big(baht(t.left))}
 <div class="bar" role="img" aria-label="รายรับ ${num(t.inn)} ใช้ไป ${num(t.out)} ${t.save < 0 ? 'ถอนเงินเก็บ' : 'เก็บ'} ${num(t.save)}">${base ? seg(t.out, 'spend') + seg(t.save, 'main') + seg(Math.max(t.left, 0), 'rest') : ''}</div>
-<div class="three"><div><span class="xs mut">รายรับ</span><b>${num(t.inn)}</b></div><div><span class="xs over">ใช้ไป</span><b>${num(t.out)}</b></div><div><span class="xs">${t.save < 0 ? 'ถอนเงินเก็บ' : 'เก็บ'}</span><b>${num(t.save)}</b></div></div>
+<div class="three"><button data-go="income"><span class="xs mut">รายรับ ${svg(I.next, 12, 2.4)}</span><b>${num(t.inn)}</b></button><div><span class="xs over">ใช้ไป</span><b>${num(t.out)}</b></div><div><span class="xs">${t.save < 0 ? 'ถอนเงินเก็บ' : 'เก็บ'}</span><b>${num(t.save)}</b></div></div>
 ${S.slips.length ? `<button class="banner" data-go="slips">${svg(I.slip)}<span class="grow">สลิปรอตรวจ ${S.slips.length} ใบ</span><span>ตรวจเลย</span></button>` : ''}${notice()}
 ${payCard()}${dupCard()}${lostCard() || nearCard() || minusCard()}${autoCard()}${V.month === curMonth() ? askCard(1) : ''}${dueCard()}${dayCard()}${bankCard()}${billCard()}${S.plan?.income ? aheadLink() + safeLink() : ''}
 <div class="row between" style="margin-top:16px"><h2>ล่าสุด</h2>${rows.length ? '<button class="plain" data-go="list">ดูทั้งหมด</button>' : ''}</div>
@@ -680,9 +693,19 @@ ${st.rows.length ? '<p class="xs mut" style="margin-top:10px">ตัวเลข
 <div class="row" style="gap:8px;margin-top:12px"><input class="input grow" id="fq-name" maxlength="60" data-input="fq-name" value="${esc(V.fq?.name || '')}" aria-label="หัวข้อรายจ่าย" placeholder="หัวข้อ เช่น ให้พ่อ" enterkeyhint="next"><input class="input" id="fq-amount" style="width:104px" inputmode="decimal" data-input="fq-amount" value="${esc(V.fq?.amount || '')}" aria-label="จำนวนเงิน" placeholder="3000"></div>
 <div class="row" style="gap:8px;margin-top:8px"><button class="input grow row between" style="min-width:0;text-align:left;gap:8px" data-act="mo-open" aria-expanded="${!!V.fq?.open}" aria-label="จ่ายเดือนไหน"><span>${whenText(V.fq?.month || '')}</span>${svg(I.down, 18, 2)}</button><button class="btn" style="width:104px;padding:8px" data-act="fixed-add">เพิ่ม</button></div>${V.fq?.open ? monthPicker('fq', V.fq.month || '') : ''}
 <p class="xs mut" style="margin-top:8px">แตะที่รายการเพื่อใส่วันที่จ่าย หมวด หรือชื่อในสลิป</p>
-<h2 style="margin-top:28px">คำนวณเงินใช้ต่อวัน</h2><div class="row" style="gap:8px;align-items:flex-start"><label class="field grow"><span>รายได้ต่อเดือน</span><input class="input" inputmode="decimal" data-input="plan-income" value="${p.income || ''}" placeholder="เช่น 30000"></label><label class="field grow"><span>อยากเก็บต่อเดือน</span><input class="input" inputmode="decimal" data-input="plan-save" value="${p.save || ''}" placeholder="0"></label></div>
+<h2 style="margin-top:28px">คำนวณเงินใช้ต่อวัน</h2>${(r => `<button class="set" style="margin-top:8px;border-bottom:1px solid var(--line)" data-go="${m > cur ? 'ahead' : 'income'}"><span class="grow">รายรับเดือน${useName(m)}<small>${r.total ? incomeText(r) : 'แตะเพื่อใส่เงินเดือน'}</small></span><b style="font-weight:600;font-size:17px">${num(r.total)}</b>${svg(I.next, 18, 2)}</button>`)(incomeOf(m))}
+<label class="field"><span>อยากเก็บต่อเดือน</span><input class="input" inputmode="decimal" data-input="plan-save" value="${p.save || ''}" placeholder="0"></label>
 <div id="plan" aria-live="polite">${planResult()}</div>
-${p.income ? aheadLink() + safeLink() : ''}<h2 style="margin-top:32px">เงินเดือนประจำ</h2>${p.income ? `<div class="row" style="gap:8px;align-items:flex-start"><label class="field grow"><span>เข้าทุกวันที่</span><select class="input" data-change="pay-day"><option value="">ไม่ได้กำหนด</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${p.day === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label><label class="field grow"><span>เข้าธนาคาร</span><select class="input" data-change="pay-bank"><option value="">ไม่ระบุ</option>${accs().map(b => `<option value="${b}" ${p.bank === b ? 'selected' : ''}>${BANKS[b][1]}</option>`).join('')}</select></label></div><p class="xs mut" style="margin-top:8px">${p.day ? `ทุกวันที่ ${p.day} แอปจะถามว่าเงินเดือนเข้าเท่าไร แก้ยอดได้ทุกเดือน เดือนที่ไม่มีวันนั้นจะใช้วันสุดท้ายของเดือน` : 'เลือกวันที่ แล้วแอปจะถามยอดที่เข้าจริงทุกเดือน'}</p>` : '<p class="sm mut" style="margin-top:6px">ใส่รายได้ต่อเดือนด้านบนก่อน</p>'}`, backTo('fixed', 'summary'));
+${p.income ? aheadLink() + safeLink() : ''}`, backTo('fixed', 'summary'));
+  },
+  income() {
+    const m = V.month, is = m === curMonth(), p = S.plan || {}, xs = inMonth(m).filter(t => t.type === 'รับ').sort(newest), pay = xs.filter(isSalary), more = xs.filter(t => !isSalary(t)), got = sum(pay, 'รับ'), wait = is ? incomeOf(curRound()) : null;
+    return sub('รายรับ', `<div style="margin-top:8px">${monthPick()}</div>${is ? payCard() : ''}<div class="mut" style="margin-top:8px;font-size:15px">เข้าแล้วทั้งเดือน</div>${big(baht(sum(xs, 'รับ')))}
+<div class="row between" style="margin-top:20px"><h2>เงินเดือน</h2><b style="font-weight:600">${num(got)}</b></div>${pay.map(t => txRow(t, true)).join('') || `<p class="sm mut" style="margin-top:8px">${wait?.wait ? `ยังไม่เข้า คาดไว้ ${num(wait.pay)}` : 'ไม่มีเงินเดือนในเดือนนี้'}</p>`}
+<div class="row between" style="margin-top:24px"><h2>รายรับอื่น</h2><b style="font-weight:600">${num(sum(more, 'รับ'))}</b></div>${more.map(t => txRow(t, true)).join('') || '<p class="sm mut" style="margin-top:8px">เช่น ฟรีแลนซ์ ขายของ โบนัส สลิปเงินเข้าจะขึ้นที่นี่เอง</p>'}
+<button class="btn line" style="margin-top:12px" data-act="income-add">เพิ่มรายรับอื่น</button>
+<h2 style="margin-top:32px">เงินเดือนประจำ</h2><label class="field"><span>เงินเดือนต่อเดือน</span><input class="input" inputmode="decimal" data-input="plan-income" value="${p.income || ''}" placeholder="เช่น 30000"></label><p class="xs mut" id="pay-note" style="margin-top:8px">${payNote()}</p>
+${p.income ? `<div class="row" style="gap:8px;align-items:flex-start"><label class="field grow"><span>เข้าทุกวันที่</span><select class="input" data-change="pay-day"><option value="">ไม่ได้กำหนด</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${p.day === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label><label class="field grow"><span>เข้าธนาคาร</span><select class="input" data-change="pay-bank"><option value="">ไม่ระบุ</option>${accs().map(b => `<option value="${b}" ${p.bank === b ? 'selected' : ''}>${BANKS[b][1]}</option>`).join('')}</select></label></div><p class="xs mut" style="margin-top:8px">${p.day ? `ทุกวันที่ ${p.day} แอปจะถามว่าเงินเดือนเข้าเท่าไร แก้ยอดได้ทุกเดือน เดือนที่ไม่มีวันนั้นจะใช้วันสุดท้ายของเดือน` : 'เลือกวันที่ แล้วแอปจะถามยอดที่เข้าจริงทุกเดือน'}</p>` : '<p class="sm mut" style="margin-top:6px">ใส่เงินเดือนก่อน แล้วค่อยเลือกวันที่เข้า</p>'}${p.income ? aheadLink() : ''}`, backTo('income', 'home'));
   },
   banks() {
     const bs = accs(), self = selfPaid(), rest = Object.keys(BANKS).filter(b => !BANKS[b][3] && !S.bank.acc[b]), first = ['KBANK', 'SCB', 'TTB', 'KTB', 'BBL', 'BAY', 'GSB'].filter(b => rest.includes(b));
@@ -710,7 +733,7 @@ ${r.ready ? `<section class="card"><div class="row between"><b style="font-weigh
 ${w?.need ? '<p class="xs mut" style="margin-top:16px">ยอดขั้นต่ำจากเว็บรัฐบาลแคนาดา ตรวจเมื่อ 2 ม.ค. 2570 ปรับทุกปี ค่าเงินเปลี่ยนทุกวัน ตรวจยอดล่าสุดก่อนยื่นจริง</p>' : ''}`, backTo('canada', 'savings'));
   },
   safe() {
-    if (!S.plan?.income) return sub('แผนสำรองโดน Layoff', '<p style="margin-top:12px">ใส่รายได้ต่อเดือนกับบิลประจำก่อน</p><button class="btn" style="margin-top:16px" data-go="fixed">ไปใส่ข้อมูล</button>', backTo('safe', 'home'));
+    if (!S.plan?.income) return sub('แผนสำรองโดน Layoff', '<p style="margin-top:12px">ใส่เงินเดือนกับบิลประจำก่อน</p><button class="btn" style="margin-top:16px" data-go="income">ไปใส่ข้อมูล</button>', backTo('safe', 'home'));
     const r = safePlan(), g = S.goals.find(x => x.id === 'g-safe'), line = (l, v, c = '') => `<div class="row between ${c}" style="margin-top:8px"><span>${l}</span><span>${v}</span></div>`;
     const sel = (k, l, opts, v) => `<label class="field"><span>${l}</span><select class="input" data-change="safe-${k}">${opts.map(([a, b]) => `<option value="${a}" ${+a === +v ? 'selected' : ''}>${b}</option>`).join('')}</select></label>`;
     const inp = (k, l, v) => `<label class="field grow"><span>${l}</span><input class="input" inputmode="decimal" data-change="safe-${k}" value="${esc(num(v))}"></label>`;
@@ -885,7 +908,7 @@ function render(top) {
   $('#app').innerHTML = locked || V.page === 'pin' ? pinPage() : PAGES[V.page]();
   if (top) scrollTo(0, 0);
 }
-function go(page) { if (page === 'fixed' && !['fixed', 'fixedEdit', 'add', 'billPick'].includes(V.page)) V.bm = null; if (page === 'home' || page === 'savings') V.q = ''; V.page = page; render(true); if (LIVE.includes(page) && Date.now() - sync.at > 3000) pull(true); }
+function go(page) { if (page === 'fixed' && !['fixed', 'income', 'ahead', 'fixedEdit', 'add', 'billPick'].includes(V.page)) V.bm = null; if (page === 'home' || page === 'savings') V.q = ''; V.page = page; render(true); if (LIVE.includes(page) && Date.now() - sync.at > 3000) pull(true); }
 let toastT;
 function toast(msg, undo, act) {
   const el = $('#toast'); clearTimeout(toastT);
@@ -919,6 +942,7 @@ const ACT = {
   'slip-all': () => confirmSlips(S.slips.filter(s => slipReady(slipDraft(s)))),
   'slip-skip': d => { const s = S.slips.find(x => x.id === d.id); commit({ op: 'slip', id: s.id, status: 'ข้าม' }); slipsDone(); toast('ข้ามสลิปนี้แล้ว', [{ op: 'slip', id: s.id, status: 'รอตรวจ', slip: s }]); },
   'slip-edit': d => { const s = S.slips.find(x => x.id === d.id), x = slipDraft(s), b = (V.sb || {})[s.id]; openDraft({ ...x, v: String(x.amount), slip: s.id, src: 'จากสลิป', ...(b ? { note: 'bill:' + b, tied: true } : {}) }); },
+  'income-add': () => { const cs = catsOf('รับ').map(c => c.name); openDraft({ type: 'รับ', cat: cs.includes('อื่น ๆ') ? 'อื่น ๆ' : cs.find(c => c !== 'เงินเดือน') || '' }); },
   'save-more': () => openDraft({ type: 'เก็บ' }),
   'goal-new': () => { V.goal = { isNew: true, id: uid('g'), name: '', target: '', from: V.page === 'add' ? 'add' : 'savings' }; V.page = 'goal'; render(true); },
   goal: d => { const g = S.goals.find(x => x.id === d.id); V.goal = { ...g, target: String(g.target || ''), from: 'savings' }; V.page = 'goal'; render(true); },
@@ -1118,7 +1142,7 @@ document.addEventListener('input', e => {
   else if (k?.startsWith('fx-')) V.fx[k.slice(3)] = v;
   else if (k === 'bk-bal') V.bk.bal = v;
   else if (k === 'pay-amt') V.payAmt = v;
-  else if (k?.startsWith('plan-')) { readPlan(); $('#plan').innerHTML = planResult(); }
+  else if (k?.startsWith('plan-')) { readPlan(); if ($('#plan')) $('#plan').innerHTML = planResult(); if ($('#pay-note')) $('#pay-note').textContent = payNote(); }
   else if (k === 'goalName') V.goal.name = v;
   else if (k === 'goalTarget') V.goal.target = v;
 });
