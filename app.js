@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.36';
+const VERSION = '1.37';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -150,6 +150,14 @@ function months() { const s = new Set([...new Set(S.tx.map(t => t.date.slice(0, 
 const catsOf = type => S.cats.filter(c => c.type === type).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
 // บัญชีเงินเก็บ: ยอดในบัญชีนี้คือเงินเก็บ โอนเข้า = เก็บ โอนออก = ถอน
 const svBank = () => S.bank.sv && S.bank.acc[S.bank.sv] ? S.bank.sv : '';
+/** หน้าที่ของบัญชี: เงินเก็บที่ตั้งไว้, ใช้จ่าย = บัญชีที่จ่ายของบ่อยสุด, จ่ายบิล = บัญชีที่มีบิลหักหรือจ่ายออก */
+function bankRole(b) {
+  if (b === svBank()) return 'เงินเก็บ';
+  const auto = new Set(S.fixed.map(f => f.auto).filter(Boolean)), from = t => String(t.bank || '').split('>')[0], n = {};
+  S.tx.forEach(t => { if (t.type === 'จ่าย' && S.bank.acc[from(t)]) n[from(t)] = (n[from(t)] || 0) + 1; });
+  const main = Object.keys(n).filter(x => x !== svBank() && !auto.has(x)).sort((x, y) => n[y] - n[x])[0];
+  return b === main ? 'ใช้จ่าย' : auto.has(b) || S.tx.some(t => from(t) === b && /^bill:[^-]/.test(t.note || '')) ? 'จ่ายบิล' : '';
+}
 const svMoves = xs => round(xs.filter(t => t.type === 'ย้ายเงิน').reduce((a, t) => a + bankMove(t, svBank()), 0));
 const svDue = st => svBank() ? round(st.rows.filter(r => !r.hit && r.f.auto === svBank()).reduce((a, r) => a + r.f.amount, 0)) : 0; // บิลที่จะหักจากบัญชีเงินเก็บ
 const svTotal = () => Math.max(0, round(bankBal(svBank()) - svDue(fixedStatus(nextPay()))));
@@ -523,6 +531,11 @@ function oldCard() {
   const xs = oldBills(), n = xs.filter(x => x.on).length;
   return xs.length ? `<section class="card due"><b style="font-weight:600">พบสลิปบิลของรอบนี้ ${xs.length} ใบ</b><p class="sm mut" style="margin:4px 0 8px">ติ๊กใบที่ใช่ แอปจะใช้ยอดจริงแทนที่กดเองไว้</p>${xs.map(({ t, g, on }) => `<button class="tx" role="checkbox" aria-checked="${on}" data-act="old-pick" data-id="${esc(t.id)}" data-v="${on ? '' : 1}"><i class="tick">${on ? svg('M5 12.5l4.5 4.5L19 7', 14, 3) : ''}</i><span class="grow"><span class="n" style="display:block">${esc(g.f.name)}</span><span class="xs mut">${esc(t.name)} · ${shortDate(t.date)}</span></span><span class="a">${num(t.amount)}</span></button>`).join('')}<div class="row" style="gap:8px;margin-top:12px">${n ? `<button class="btn grow" data-act="old-yes">ใช้ยอดจริง ${n} บิล</button>` : ''}<button class="btn line ${n ? '' : 'grow'}" style="${n ? 'width:110px' : ''}" data-act="old-no">ไม่ใช้</button></div></section>` : '';
 }
+/** แจ้งยอดที่แอปตัดให้เอง ค้างไว้จนกว่าจะกด */
+function autoCard() {
+  const seen = get('autoSeen', []), t = inRound(curRound()).filter(x => x.src === 'หักอัตโนมัติ' && !seen.includes(x.id)).sort(newest)[0];
+  return t ? `<section class="card due"><b style="font-weight:600">ตัดยอด${esc(t.name)} ${num(t.amount)} แล้ว</b><p class="sm mut" style="margin:4px 0 12px">หักอัตโนมัติ${BANKS[t.bank] ? `จาก${BANKS[t.bank][1]}` : ''} ${shortDate(t.date)} ตามที่ตั้งไว้ เช็กในแอปธนาคารว่าตรงกันไหม</p><div class="row" style="gap:8px"><button class="btn grow" data-act="auto-ok" data-id="${esc(t.id)}">รับทราบ</button><button class="btn line" style="width:120px" data-act="auto-no" data-id="${esc(t.id)}">ยังไม่หัก</button></div></section>` : '';
+}
 /** ถามว่าสลิปที่ยืนยันแล้วเป็นบิลไหน */
 function askCard(max = 3) {
   return billAsks().slice(0, max).map(({ t, f, r }) => { const o = oldPaid(r); return `<section class="card due"><b style="font-weight:600;overflow-wrap:anywhere">ใช่บิล${esc(f.name)}ไหม</b><p class="sm" style="margin:4px 0 12px;overflow-wrap:anywhere">${esc(t.name || 'ไม่มีชื่อ')} ${num(t.amount)} · สลิป ${shortDate(t.date)}<span class="mut"> · ${o ? `จะแทนที่กดเองไว้ ${num(o)}` : `ประมาณไว้ ${num(f.amount)}`}</span></p><div class="row" style="gap:8px"><button class="btn grow" data-act="ask-yes" data-id="${esc(t.id)}" data-v="${esc(f.id)}">ใช่</button><button class="btn line" style="width:110px" data-act="ask-no" data-id="${esc(t.id)}">ไม่ใช่</button></div></section>`; }).join('');
@@ -544,7 +557,7 @@ function dueCard() {
 function bankCard() {
   const bs = accs();
   if (!bs.length) return `<button class="set" style="margin-top:18px;border-bottom:1px solid var(--line)" data-go="banks"><span class="grow">ดูยอดเงินแต่ละธนาคาร<small>ใส่ยอดครั้งแรก แล้วระบบบวกลบให้จากสลิป</small></span>${svg(I.next, 18, 2)}</button>`;
-  return `<button class="card bankcard" data-go="banks"><span class="row between"><span style="font-weight:600">เงินในธนาคาร</span><b style="font-size:20px;font-weight:600">${minus(bankSum())}</b></span>${bs.map(b => `<span class="row between" style="margin-top:8px"><span>${bankOne(b)}${b === svBank() ? ' <span class="xs mut">เงินเก็บ</span>' : ''}</span><span class="${bankBal(b) < 0 ? 'over' : ''}">${minus(bankBal(b))}</span></span>`).join('')}</button>`;
+  return `<button class="card bankcard" data-go="banks"><span class="row between"><span style="font-weight:600">เงินในธนาคาร</span><b style="font-size:20px;font-weight:600">${minus(bankSum())}</b></span>${bs.map(b => `<span class="row between" style="margin-top:8px"><span>${bankOne(b)}${bankRole(b) ? ` <span class="xs mut">${bankRole(b)}</span>` : ''}</span><span class="${bankBal(b) < 0 ? 'over' : ''}">${minus(bankBal(b))}</span></span>`).join('')}</button>`;
 }
 /** ช่องเลือกธนาคารในหน้าจดรายการ */
 function bankPick(d) {
@@ -564,7 +577,7 @@ const PAGES = {
 <div class="bar" role="img" aria-label="รายรับ ${num(t.inn)} ใช้ไป ${num(t.out)} เก็บ ${num(t.save)}">${base ? seg(t.out, 'spend') + seg(t.save, 'main') + seg(Math.max(t.left, 0), 'rest') : ''}</div>
 <div class="three"><div><span class="xs mut">รายรับ</span><b>${num(t.inn)}</b></div><div><span class="xs over">ใช้ไป</span><b>${num(t.out)}</b></div><div><span class="xs">เก็บ</span><b>${t.save < 0 ? '−' : ''}${num(t.save)}</b></div></div>
 ${S.slips.length ? `<button class="banner" data-go="slips">${svg(I.slip)}<span class="grow">สลิปรอตรวจ ${S.slips.length} ใบ</span><span>ตรวจเลย</span></button>` : ''}${notice()}
-${payCard()}${dupCard()}${V.month === curMonth() ? askCard(1) : ''}${dueCard()}${dayCard()}${bankCard()}${billCard()}${S.plan?.income ? aheadLink() + safeLink() : ''}
+${payCard()}${dupCard()}${autoCard()}${V.month === curMonth() ? askCard(1) : ''}${dueCard()}${dayCard()}${bankCard()}${billCard()}${S.plan?.income ? aheadLink() + safeLink() : ''}
 <div class="row between" style="margin-top:16px"><h2>ล่าสุด</h2>${rows.length ? '<button class="plain" data-go="list">ดูทั้งหมด</button>' : ''}</div>
 ${rows.map(r => txRow(r, true)).join('') || '<p class="empty">ยังไม่มีรายการในเดือนนี้ แตะปุ่ม + เพื่อจดรายการแรก</p>'}`);
   },
@@ -648,7 +661,7 @@ ${p.income ? aheadLink() + safeLink() : ''}<h2 style="margin-top:32px">เงิ
   banks() {
     const bs = accs(), self = selfPaid(), rest = Object.keys(BANKS).filter(b => !BANKS[b][3] && !S.bank.acc[b]), first = ['KBANK', 'SCB', 'TTB', 'KTB', 'BBL', 'BAY', 'GSB'].filter(b => rest.includes(b));
     const lost = !S.bank.pp && bs.length && S.tx.some(t => t.type === 'ย้ายเงิน' && /PROMPTPAY$/.test(t.bank || '') && t.date > S.bank.acc[bs[0]].at);
-    return sub('เงินในธนาคาร', `${bs.length ? `<div class="mut" style="margin-top:12px;font-size:15px">รวมทุกธนาคาร</div>${big(baht(bankSum()))}<div style="margin-top:14px">${bs.map(b => `<button class="tx" data-act="bank-edit" data-v="${b}"><span class="grow">${bankOne(b)}<span class="xs mut" style="display:block;margin-top:3px">${BANKS[b][1]} · นับจาก ${shortDate(S.bank.acc[b].at)} ${S.bank.acc[b].at.slice(11)}</span></span><span class="a ${bankBal(b) < 0 ? 'over' : ''}">${minus(bankBal(b))}</span>${svg(I.next, 18, 2)}</button>`).join('')}</div>` : '<p style="margin-top:12px">เลือกธนาคาร แล้วใส่ยอดที่เห็นในแอปธนาคารตอนนี้ จากนั้นสลิปที่เข้ามาจะหักหรือเพิ่มยอดให้เอง</p>'}
+    return sub('เงินในธนาคาร', `${bs.length ? `<div class="mut" style="margin-top:12px;font-size:15px">รวมทุกธนาคาร</div>${big(baht(bankSum()))}<div style="margin-top:14px">${bs.map(b => `<button class="tx" data-act="bank-edit" data-v="${b}"><span class="grow">${bankOne(b)}<span class="xs mut" style="display:block;margin-top:3px">${BANKS[b][1]}${bankRole(b) ? ` · ${bankRole(b)}` : ''} · นับจาก ${shortDate(S.bank.acc[b].at)} ${S.bank.acc[b].at.slice(11)}</span></span><span class="a ${bankBal(b) < 0 ? 'over' : ''}">${minus(bankBal(b))}</span>${svg(I.next, 18, 2)}</button>`).join('')}</div>` : '<p style="margin-top:12px">เลือกธนาคาร แล้วใส่ยอดที่เห็นในแอปธนาคารตอนนี้ จากนั้นสลิปที่เข้ามาจะหักหรือเพิ่มยอดให้เอง</p>'}
 ${S.slips.length && bs.length ? `<button class="banner" data-go="slips">${svg(I.slip)}<span class="grow">รอตรวจ ${S.slips.length} ใบ ยังไม่รวมในยอด</span></button>` : ''}
 ${bs.length && !S.me.length ? `<button class="set" style="margin-top:14px" data-go="me"><span class="grow over">ใส่ชื่อบัญชีของฉัน<small>จำเป็นต่อการรู้ว่าเป็นการโอนระหว่างธนาคารของคุณเอง</small></span>${svg(I.next, 18, 2)}</button>` : ''}
 ${self.length ? `<section class="card"><b style="font-weight:600">โอนหาตัวเอง ${self.length} รายการยังนับเป็นรายจ่าย</b><p class="sm mut" style="margin:4px 0 12px">รวม ${num(self.reduce((a, t) => a + t.amount, 0))} บาท เปลี่ยนแล้วจะไม่นับเป็นรายจ่าย</p><button class="btn line" data-act="bank-self">เปลี่ยนเป็นย้ายเงิน</button></section>` : ''}
@@ -896,6 +909,8 @@ const ACT = {
     if (!label || label === old) return; if (catsOf('จ่าย').some(x => x.name !== d.v && catLabel(x.name) === label)) return toast('มีหัวข้อชื่อนี้อยู่แล้ว');
     commit({ op: 'cat', row: { ...c, label } }); render(); toast(`เปลี่ยนเป็น ${label} แล้ว`, [{ op: 'cat', row: { ...c, label: c.label || '' } }]);
   },
+  'auto-ok': d => { set('autoSeen', [...get('autoSeen', []), d.id].slice(-60)); render(); },
+  'auto-no': d => { const t = S.tx.find(x => x.id === d.id); set('autoNo', [...get('autoNo', []), t.id].slice(-60)); commit({ op: 'txdel', id: t.id }); render(); toast('เอาออกแล้ว บิลกลับเป็นยังไม่จ่าย', [{ op: 'tx', row: t }]); },
   'goal-in': () => openDraft({ type: 'เก็บ', goal: V.goal.id }),
   'goal-out': () => openDraft({ type: 'เก็บ', goal: V.goal.id, out: true }),
   'goal-del': () => { const g = S.goals.find(x => x.id === V.goal.id); commit({ op: 'goaldel', id: g.id }); go('savings'); toast('ลบเป้าแล้ว', [{ op: 'goal', row: g }]); },
