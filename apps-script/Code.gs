@@ -215,6 +215,7 @@ function bankClean_(b) {
     if (ok.test(k) && a && isFinite(a.bal) && /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(a.at)) r.acc[k] = { bal: Number(a.bal), at: a.at };
   });
   if (ok.test(b.pp) && r.acc[b.pp]) r.pp = b.pp;
+  if (ok.test(b.sv) && r.acc[b.sv]) r.sv = b.sv; // บัญชีที่ถือว่าเป็นเงินเก็บ
   return r;
 }
 

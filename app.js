@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.35';
+const VERSION = '1.36';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -145,10 +145,23 @@ const viewMonth = date => lateMonth() ? roundOn(date) : date.slice(0, 7);
 const curMonth = () => viewMonth(now());
 const inMonth = m => lateMonth() ? inRound(m) : S.tx.filter(t => t.date.startsWith(m));
 const sum = (xs, type) => round(xs.filter(t => t.type === type).reduce((a, t) => a + (t.amount || 0), 0));
-function totals(m) { const x = inMonth(m), inn = sum(x, 'รับ'), out = sum(x, 'จ่าย'), save = sum(x, 'เก็บ'); return { inn, out, save, left: round(inn - out - save) }; }
+function totals(m) { const x = inMonth(m), inn = sum(x, 'รับ'), out = sum(x, 'จ่าย'), save = svBank() ? svMoves(x) : sum(x, 'เก็บ'); return { inn, out, save, left: round(inn - out - save) }; }
 function months() { const s = new Set([...new Set(S.tx.map(t => t.date.slice(0, 10)).filter(Boolean))].map(viewMonth)); s.add(curMonth()); s.add(V.month); return [...s].filter(Boolean).sort().reverse(); }
 const catsOf = type => S.cats.filter(c => c.type === type).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
-const saved = id => round(S.tx.filter(t => t.type === 'เก็บ' && t.goal === id).reduce((a, t) => a + t.amount, 0));
+// บัญชีเงินเก็บ: ยอดในบัญชีนี้คือเงินเก็บ โอนเข้า = เก็บ โอนออก = ถอน
+const svBank = () => S.bank.sv && S.bank.acc[S.bank.sv] ? S.bank.sv : '';
+const svMoves = xs => round(xs.filter(t => t.type === 'ย้ายเงิน').reduce((a, t) => a + bankMove(t, svBank()), 0));
+const svDue = st => svBank() ? round(st.rows.filter(r => !r.hit && r.f.auto === svBank()).reduce((a, r) => a + r.f.amount, 0)) : 0; // บิลที่จะหักจากบัญชีเงินเก็บ
+const svTotal = () => Math.max(0, round(bankBal(svBank()) - svDue(fixedStatus(nextPay()))));
+/** เงินของแต่ละเป้า มีบัญชีเงินเก็บแล้ว: ที่แบ่งให้เป้าเองมาก่อน ที่เหลือเติมเป้าตามลำดับ */
+function saved(id) {
+  const own = g => round(S.tx.filter(t => t.type === 'เก็บ' && t.goal === g).reduce((a, t) => a + t.amount, 0));
+  if (!svBank()) return own(id);
+  const gs = goalsSorted(), mine = {}; let left = svTotal();
+  gs.forEach(g => { mine[g.id] = Math.min(left, Math.max(0, own(g.id))); left = round(left - mine[g.id]); });
+  gs.forEach((g, i) => { const add = i === gs.length - 1 ? left : Math.min(left, Math.max(0, round((g.target || 0) - mine[g.id]))); mine[g.id] = round(mine[g.id] + add); left = round(left - add); });
+  return mine[id] || 0;
+}
 const goalsSorted = () => S.goals.slice().sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
 
 // บิลเฉพาะเดือน เก็บเดือนไว้ในรหัส 'm2027-03-...' จึงใช้กับชีตเดิมได้โดยไม่ต้องเพิ่มคอลัมน์
@@ -326,7 +339,7 @@ function dayBudget() {
   const all = inRound(m).filter(t => t.type === 'จ่าย' && !skip.has(t.id) && t.date.slice(0, 10) <= day), add = xs => round(xs.reduce((a, t) => a + t.amount, 0));
   const mine = all.filter(t => t.date.startsWith(day)), used = add(mine), c = billCheck(), real = c && c.days > 0;
   // เงินจริงตอนเริ่มวัน = ที่เหลือตอนนี้ + ที่จ่ายจากธนาคารวันนี้ เฉลี่ยถึงวันก่อนเงินเดือนออก
-  const cap = (n, d) => real && d > 0 ? Math.max(0, Math.min(n, Math.floor((c.free + (d === c.days ? add(mine.filter(t => t.bank)) : 0)) / d))) : n;
+  const cap = (n, d) => real && d > 0 ? Math.max(0, Math.min(n, Math.floor((c.free + (d === c.days ? add(mine.filter(t => t.bank && String(t.bank).split('>')[0] !== (svBank() || '-'))) : 0)) / d))) : n;
   const limit = cap(Math.floor(rest / days), real && c.days);
   return { limit, used, over: round(used - limit), ahead: real ? c.days - 1 : ahead, next: cap(ahead ? Math.floor((rest - add(all)) / ahead) : Math.floor(rest / days), real && c.days - 1) };
 }
@@ -368,9 +381,11 @@ function billCheck() {
   if (!accs().length || !(st.rows.length || p.income > 0)) return null;
   const until = pay ? payDate(m).slice(0, 10) : '', round2 = round(fixedOf(addMonth(m, 1)).reduce((a, f) => a + f.amount, 0));
   const last = S.tx.filter(isSalary).map(t => t.date).sort().pop(), since = last && dayGap(last, today) <= 35 ? last : '';
-  const keep = since ? Math.max(p.save || 0, round(S.tx.filter(t => t.type === 'เก็บ' && t.date >= since).reduce((a, t) => a + t.amount, 0))) : 0;
-  const bank = bankSum(), bills = st.left, free = round(bank - bills - keep), days = until ? dayGap(today, until) : 0;
-  return { bank, bills, keep, free, until, days, per: days > 0 ? Math.max(0, Math.floor(free / days)) : null, income: pay ? payFor(m) : 0, save: p.save || 0, round2, then: round(payFor(m) - round2 - (p.save || 0)) };
+  const sv = svBank(), svBal = sv ? bankBal(sv) : 0, [rs] = roundOf(curRound());
+  // มีบัญชีเงินเก็บ: กันเฉพาะส่วนที่ยังไม่ได้โอนเข้า ถ้าเพิ่งตั้งยอดในเดือนนี้ถือว่าเงินที่เก็บรวมอยู่ในยอดแล้ว
+  const keep = sv ? (S.bank.acc[sv].at >= rs ? 0 : Math.max(0, round((p.save || 0) - svMoves(inRound(curRound()))))) : since ? Math.max(p.save || 0, round(S.tx.filter(t => t.type === 'เก็บ' && t.date >= since).reduce((a, t) => a + t.amount, 0))) : 0;
+  const bank = bankSum(), bills = st.left, free = round(bank - svBal + svDue(st) - bills - keep), days = until ? dayGap(today, until) : 0;
+  return { bank, sv, svBal: round(svBal - svDue(st)), bills, keep, free, until, days, per: days > 0 ? Math.max(0, Math.floor(free / days)) : null, income: pay ? payFor(m) : 0, save: p.save || 0, round2, then: round(payFor(m) - round2 - (p.save || 0)) };
 }
 const dayWarn = () => { const b = dayBudget(); return b && b.over > 0 ? ` วันนี้เกินงบ ${num(b.over)} บาท` : ''; };
 
@@ -420,7 +435,7 @@ function billCard() {
   const b = V.month === curMonth() && billCheck();
   if (!b) return '';
   const row = (l, v) => `<span class="row between sm mut" style="margin-top:6px"><span>${l}</span><span>${v}</span></span>`, d = b.until && shortDate(b.until), head = (l, n, size) => `<span class="row between"><span style="font-weight:600">${l}</span><b class="${n < 0 ? 'over' : 'in'}" style="font-size:${size}px;font-weight:600">${n < 0 ? 'ขาด ' : ''}${num(n)}</b></span>`;
-  return `<button class="card bankcard" data-go="fixed">${head('เงินคงเหลือใช้ได้จริง', b.free, 20)}${row('เงินในธนาคาร', num(b.bank))}${row('หักบิลที่ต้องจ่าย', '−' + num(b.bills))}${b.keep ? row('หักเงินเก็บ', '−' + num(b.keep)) : ''}${d ? `<span class="sm ${b.free < 0 ? 'over' : ''}" style="display:block;margin-top:10px;font-weight:500">${b.free < 0 ? `เงินไม่พอถึงวันเงินเดือน ${d}` : `ใช้ได้จนถึงเงินเดือนออก ${d}`}</span>` : ''}${b.income ? `<span style="display:block;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">${head(`เดือน${useName(addMonth(nextPay(), 1))} ใช้ได้`, b.then, 17)}${row(`เงินเดือนออก ${d}`, num(b.income))}${row('หักบิลรอบใหม่', '−' + num(b.round2))}${b.save ? row('หักเงินเก็บ', '−' + num(b.save)) : ''}</span>` : ''}</button>`;
+  return `<button class="card bankcard" data-go="fixed">${head('เงินคงเหลือใช้ได้จริง', b.free, 20)}${row('เงินในธนาคาร', num(b.bank))}${b.sv ? row(`หักเงินเก็บใน${BANKS[b.sv][1]}`, '−' + num(b.svBal)) : ''}${row('หักบิลที่ต้องจ่าย', '−' + num(b.bills))}${b.keep ? row(b.sv ? 'กันไว้โอนเก็บเดือนนี้' : 'หักเงินเก็บ', '−' + num(b.keep)) : ''}${d ? `<span class="sm ${b.free < 0 ? 'over' : ''}" style="display:block;margin-top:10px;font-weight:500">${b.free < 0 ? `เงินไม่พอถึงวันเงินเดือน ${d}` : `ใช้ได้จนถึงเงินเดือนออก ${d}`}</span>` : ''}${b.income ? `<span style="display:block;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">${head(`เดือน${useName(addMonth(nextPay(), 1))} ใช้ได้`, b.then, 17)}${row(`เงินเดือนออก ${d}`, num(b.income))}${row('หักบิลรอบใหม่', '−' + num(b.round2))}${b.save ? row('หักเงินเก็บ', '−' + num(b.save)) : ''}</span>` : ''}</button>`;
 }
 /** 12 รอบเงินเดือนข้างหน้า แต่ละรอบ: เงินเดือน − บิลทั้งรอบ − เงินเก็บ − ที่ขาดจากรอบก่อน */
 function aheadRounds() {
@@ -443,7 +458,7 @@ function safePlan() {
   const sso = c.sso ? Math.round(Math.min(p.income || 0, SSO.cap) * SSO.rate) : 0, lump = Math.round((p.income || 0) / 30 * (c.days || 0));
   const target = Math.max(0, Math.ceil((need * n - sso * Math.min(n, SSO.months) - lump) / 100) * 100), have = S.goals.some(g => g.id === 'g-safe') ? saved('g-safe') : 0;
   // ถ้าตกงานวันนี้: เงินที่ใช้ได้จริง + ค่าชดเชย + ประกันสังคม อยู่ได้กี่เดือน
-  let pool = Math.max(0, billCheck()?.free ?? 0) + lump, last = 0;
+  let pool = Math.max(0, billCheck()?.free ?? 0) + (svBank() ? svTotal() : 0) + lump, last = 0;
   if (need > 0) for (let i = 0; i < 60; i++) { pool += i < SSO.months ? sso : 0; if (pool < need) { last = i + pool / need; break; } pool -= need; last = i + 1; }
   return { c, n, all, live, cut, need, sso, lump, target, have, gap: Math.max(0, round(target - have)), last: Math.floor(last * 10) / 10, spare, save: p.save || 0 };
 }
@@ -523,13 +538,13 @@ function draftBill(d) { // บิลของรายการที่กำ�
 function dueCard() {
   const xs = V.month === curMonth() ? dueSoon() : [];
   if (!xs.length) return '';
-  const sum = round(xs.reduce((a, x) => a + x.f.amount, 0)), short = accs().length ? round(sum - bankSum()) : null;
+  const sum = round(xs.reduce((a, x) => a + x.f.amount, 0)), sv = svBank(), short = accs().length ? round(sum - xs.reduce((a, x) => a + (sv && x.f.auto === sv ? x.f.amount : 0), 0) - bankSum() + (sv ? bankBal(sv) : 0)) : null;
   return `<button class="card bankcard due" data-go="fixed"><span class="row between"><span style="font-weight:600">บิลที่ต้องจ่าย</span>${xs.length > 1 ? `<b style="font-size:20px;font-weight:600">${num(sum)}</b>` : ''}</span>${xs.slice(0, 4).map(({ f, n }) => `<span class="row between" style="margin-top:8px"><span class="grow"><span class="n" style="display:block">${esc(f.name)}</span><span class="xs ${n <= 0 ? 'over' : 'mut'}">${f.auto ? `${autoText(f)} · ` : ''}${dueText(n)}${f.auto && S.bank.acc[f.auto] && bankBal(f.auto) < f.amount ? ` <b class="over">เงินในบัญชีขาด ${num(round(f.amount - bankBal(f.auto)))}</b>` : ''}</span></span><span>${num(f.amount)}</span></span>`).join('')}${xs.length > 4 ? `<span class="xs mut" style="display:block;margin-top:8px">และอีก ${xs.length - 4} บิล</span>` : ''}${short === null ? '' : `<span class="sm ${short > 0 ? 'over' : 'in'}" style="display:block;margin-top:10px;font-weight:500">${short > 0 ? `เงินในธนาคารไม่พอ ขาด ${num(short)}` : 'เงินในธนาคารพอจ่าย'}</span>`}</button>`;
 }
 function bankCard() {
   const bs = accs();
   if (!bs.length) return `<button class="set" style="margin-top:18px;border-bottom:1px solid var(--line)" data-go="banks"><span class="grow">ดูยอดเงินแต่ละธนาคาร<small>ใส่ยอดครั้งแรก แล้วระบบบวกลบให้จากสลิป</small></span>${svg(I.next, 18, 2)}</button>`;
-  return `<button class="card bankcard" data-go="banks"><span class="row between"><span style="font-weight:600">เงินในธนาคาร</span><b style="font-size:20px;font-weight:600">${minus(bankSum())}</b></span>${bs.map(b => `<span class="row between" style="margin-top:8px"><span>${bankOne(b)}</span><span class="${bankBal(b) < 0 ? 'over' : ''}">${minus(bankBal(b))}</span></span>`).join('')}</button>`;
+  return `<button class="card bankcard" data-go="banks"><span class="row between"><span style="font-weight:600">เงินในธนาคาร</span><b style="font-size:20px;font-weight:600">${minus(bankSum())}</b></span>${bs.map(b => `<span class="row between" style="margin-top:8px"><span>${bankOne(b)}${b === svBank() ? ' <span class="xs mut">เงินเก็บ</span>' : ''}</span><span class="${bankBal(b) < 0 ? 'over' : ''}">${minus(bankBal(b))}</span></span>`).join('')}</button>`;
 }
 /** ช่องเลือกธนาคารในหน้าจดรายการ */
 function bankPick(d) {
@@ -583,10 +598,10 @@ ${d.type === 'เก็บ' && !goals.length ? '<p class="sm mut" style="margin:
 <button class="btn save" style="margin-top:10px" data-act="save">${d.slip ? 'ยืนยัน' : 'บันทึก'}</button>${d.id ? '<button class="btn warn" style="margin-top:10px" data-act="delete">ลบรายการนี้</button>' : ''}`, d.from);
   },
   savings() {
-    const gs = goalsSorted(), all = round(S.tx.filter(t => t.type === 'เก็บ').reduce((a, t) => a + t.amount, 0)), m = curMonth(), add = totals(m).save;
-    return tabPage(`<h1 class="title">เงินเก็บ</h1>${big(baht(all))}<div class="${add > 0 ? 'in' : 'mut'}" style="font-size:15px;font-weight:500">${add > 0 ? `เก็บเพิ่ม ${num(add)} ในเดือนนี้` : add < 0 ? `ถอนออก ${num(add)} ในเดือนนี้` : 'เดือนนี้ยังไม่ได้เก็บเพิ่ม'}</div><div style="margin-top:22px">
+    const gs = goalsSorted(), sv = svBank(), all = sv ? svTotal() : round(S.tx.filter(t => t.type === 'เก็บ').reduce((a, t) => a + t.amount, 0)), m = curMonth(), add = totals(m).save;
+    return tabPage(`<h1 class="title">เงินเก็บ</h1>${sv ? `<div class="mut" style="margin-top:6px;font-size:15px">เงินในบัญชี${BANKS[sv][1]}</div>` : ''}${big(baht(all))}<div class="${add > 0 ? 'in' : 'mut'}" style="font-size:15px;font-weight:500">${add > 0 ? `เก็บเพิ่ม ${num(add)} ในเดือนนี้` : add < 0 ? `ถอนออก ${num(add)} ในเดือนนี้` : 'เดือนนี้ยังไม่ได้เก็บเพิ่ม'}</div><div style="margin-top:22px">
 ${gs.map(g => { const h = saved(g.id), pc = g.target ? Math.max(0, Math.min(100, Math.floor(h / g.target * 100))) : 0; return `<button class="goal" data-act="goal" data-id="${esc(g.id)}"><span class="row between" style="align-items:baseline"><span style="font-size:18px;font-weight:600">${esc(g.name)}</span><span style="font-size:22px;font-weight:600">${pc}%</span></span><span class="meter" style="display:block"><i style="width:${pc}%"></i></span><span class="row between sm mut" style="margin-top:8px"><span>${h < 0 ? '−' : ''}${num(h)} จาก ${num(g.target || 0)}</span><span>${eta(g, h)}</span></span></button>`; }).join('') || '<p class="empty">ตั้งเป้าแรก เช่น เงินฉุกเฉิน หรือเที่ยว แล้วค่อย ๆ เก็บทีละนิด</p>'}</div>
-<div class="row" style="gap:8px;margin-top:8px">${gs.length ? '<button class="btn grow" data-act="save-more">เก็บเพิ่ม</button>' : ''}<button class="btn ${gs.length ? 'line' : ''} grow" data-act="goal-new">ตั้งเป้าใหม่</button></div><div style="margin-top:24px">${canadaLink()}${safeLink()}</div>`);
+<div class="row" style="gap:8px;margin-top:8px">${gs.length ? `<button class="btn grow" data-act="save-more">${sv ? 'แบ่งเงินให้เป้า' : 'เก็บเพิ่ม'}</button>` : ''}<button class="btn ${gs.length ? 'line' : ''} grow" data-act="goal-new">ตั้งเป้าใหม่</button></div><div style="margin-top:24px">${canadaLink()}${safeLink()}</div>`);
   },
   goal() {
     const g = V.goal;
@@ -638,7 +653,7 @@ ${S.slips.length && bs.length ? `<button class="banner" data-go="slips">${svg(I.
 ${bs.length && !S.me.length ? `<button class="set" style="margin-top:14px" data-go="me"><span class="grow over">ใส่ชื่อบัญชีของฉัน<small>จำเป็นต่อการรู้ว่าเป็นการโอนระหว่างธนาคารของคุณเอง</small></span>${svg(I.next, 18, 2)}</button>` : ''}
 ${self.length ? `<section class="card"><b style="font-weight:600">โอนหาตัวเอง ${self.length} รายการยังนับเป็นรายจ่าย</b><p class="sm mut" style="margin:4px 0 12px">รวม ${num(self.reduce((a, t) => a + t.amount, 0))} บาท เปลี่ยนแล้วจะไม่นับเป็นรายจ่าย</p><button class="btn line" data-act="bank-self">เปลี่ยนเป็นย้ายเงิน</button></section>` : ''}
 <h2 style="margin-top:28px">เพิ่มธนาคาร</h2><div class="grid">${first.concat(V.allBanks ? rest.filter(b => !first.includes(b)) : []).map(b => `<button class="chip" data-act="bank-edit" data-v="${b}">${BANKS[b][1]}</button>`).join('')}${V.allBanks || rest.length === first.length ? '' : '<button class="chip" data-act="bank-all">อื่น ๆ</button>'}</div>
-${bs.length ? `<label class="field"><span class="${lost ? 'over' : ''}">พร้อมเพย์ของฉันเข้าธนาคารไหน</span><select class="input" data-change="bank-pp"><option value="">ยังไม่ได้เลือก</option>${bs.map(b => `<option value="${b}" ${S.bank.pp === b ? 'selected' : ''}>${BANKS[b][1]}</option>`).join('')}</select></label><p class="xs mut" style="margin-top:8px">สลิปที่โอนเข้าพร้อมเพย์ไม่บอกธนาคารปลายทาง จึงต้องเลือกไว้</p>` : ''}`, backTo('banks', 'home'));
+${bs.length ? `<label class="field"><span>บัญชีไหนคือเงินเก็บ</span><select class="input" data-change="bank-sv"><option value="">ไม่มี</option>${bs.map(b => `<option value="${b}" ${S.bank.sv === b ? 'selected' : ''}>${BANKS[b][1]}</option>`).join('')}</select></label><p class="xs mut" style="margin-top:8px">เงินในบัญชีนี้นับเป็นเงินเก็บ ไม่รวมในเงินที่ใช้ได้ โอนเข้านับเป็นเก็บเพิ่ม</p>` : ''}${bs.length ? `<label class="field"><span class="${lost ? 'over' : ''}">พร้อมเพย์ของฉันเข้าธนาคารไหน</span><select class="input" data-change="bank-pp"><option value="">ยังไม่ได้เลือก</option>${bs.map(b => `<option value="${b}" ${S.bank.pp === b ? 'selected' : ''}>${BANKS[b][1]}</option>`).join('')}</select></label><p class="xs mut" style="margin-top:8px">สลิปที่โอนเข้าพร้อมเพย์ไม่บอกธนาคารปลายทาง จึงต้องเลือกไว้</p>` : ''}`, backTo('banks', 'home'));
   },
   bankEdit() {
     const b = V.bk.id, a = S.bank.acc[b], tx = a ? bankTx(b).sort(newest).slice(0, 50) : [];
@@ -724,7 +739,7 @@ ${on ? '<div class="row" style="gap:8px;margin-top:14px"><button class="btn line
 function eta(g, h) {
   if (!g.target) return ''; if (h >= g.target) return 'ครบแล้ว';
   // เฉลี่ยจาก 3 เดือนล่าสุดที่มีการเก็บ
-  const by = {}; S.tx.forEach(t => { if (t.type === 'เก็บ' && t.goal === g.id) by[viewMonth(t.date)] = (by[viewMonth(t.date)] || 0) + t.amount; });
+  const by = {}; if (svBank()) S.tx.forEach(t => { const v = t.type === 'ย้ายเงิน' ? bankMove(t, svBank()) : 0; if (v && g.id === goalsSorted().find(x => saved(x.id) < (x.target || 0))?.id) by[viewMonth(t.date)] = (by[viewMonth(t.date)] || 0) + v; }); else S.tx.forEach(t => { if (t.type === 'เก็บ' && t.goal === g.id) by[viewMonth(t.date)] = (by[viewMonth(t.date)] || 0) + t.amount; });
   const last = Object.keys(by).sort().slice(-3).map(k => by[k]), avg = last.reduce((a, x) => a + x, 0) / (last.length || 1);
   return avg > 0 ? `อีกราว ${Math.ceil((g.target - h) / avg)} เดือน` : `ขาดอีก ${num(g.target - h)}`;
 }
@@ -950,7 +965,7 @@ const ACT = {
   },
   'bank-del': () => {
     const old = S.bank, acc = { ...old.acc }, b = V.bk.id; delete acc[b];
-    commit({ op: 'bank', bank: { acc, pp: old.pp === b ? '' : old.pp } }); go('banks'); toast('เอาออกแล้ว', [{ op: 'bank', bank: old }]);
+    commit({ op: 'bank', bank: { acc, pp: old.pp === b ? '' : old.pp, sv: old.sv === b ? '' : old.sv || '' } }); go('banks'); toast('เอาออกแล้ว', [{ op: 'bank', bank: old }]);
   },
   'bank-self': () => { const xs = selfPaid().map(t => ({ ...t })); commit(...xs.map(t => ({ op: 'tx', row: { ...t, type: 'ย้ายเงิน', cat: '' } }))); render(); toast(`เปลี่ยนแล้ว ${xs.length} รายการ`, xs.map(row => ({ op: 'tx', row }))); },
   'pay-save': d => {
@@ -1069,7 +1084,7 @@ document.addEventListener('change', e => { if (e.target.dataset.input?.startsWit
     if (v && (a === null || Number.isNaN(a) || a < 0)) { toast('ใส่เงินเดือนเป็นตัวเลข'); return render(); }
     if (!v || a === S.plan.income) delete pays[k]; else pays[k] = a;
     commit({ op: 'plan', plan: { ...S.plan, pays } }); e.target.blur(); render(); toast(`บันทึกเงินเดือน${MF[+k.slice(5) - 1]}แล้ว`);
-  } if (c === 'pay-day' || c === 'pay-bank') { const v = e.target.value, p = { ...S.plan }; if (c === 'pay-bank') p.bank = v; else { p.day = Number(v) || 0; p.from = p.from || thisMonth(); } const paid = S.tx.find(t => t.id === 'pay-' + thisMonth()); commit({ op: 'plan', plan: p }, ...(c === 'pay-bank' && paid ? [{ op: 'tx', row: { ...paid, bank: v ? '>' + v : '' } }] : [])); e.target.blur(); render(); } if (c === 'bank-pp') { commit({ op: 'bank', bank: { ...S.bank, pp: e.target.value } }); e.target.blur(); render(); } else if (c === 'bank-from' || c === 'bank-to') { const p = String(V.draft.bank || '').split('>'); p[c === 'bank-to' ? 1 : 0] = e.target.value; V.draft.bank = (p[0] || '') + (p[1] ? '>' + p[1] : ''); } if (c === 'slip-bill') { V.sb = { ...V.sb, [e.target.dataset.id]: e.target.value }; e.target.blur(); render(); } if (c === 'draft-bill') { V.draft.note = 'bill:' + e.target.value; V.draft.tied = true; } if (e.target.dataset.change === 'month') { V.month = e.target.value; render(); } });
+  } if (c === 'pay-day' || c === 'pay-bank') { const v = e.target.value, p = { ...S.plan }; if (c === 'pay-bank') p.bank = v; else { p.day = Number(v) || 0; p.from = p.from || thisMonth(); } const paid = S.tx.find(t => t.id === 'pay-' + thisMonth()); commit({ op: 'plan', plan: p }, ...(c === 'pay-bank' && paid ? [{ op: 'tx', row: { ...paid, bank: v ? '>' + v : '' } }] : [])); e.target.blur(); render(); } if (c === 'bank-sv') { commit({ op: 'bank', bank: { ...S.bank, sv: e.target.value } }); e.target.blur(); render(); toast(e.target.value ? 'ตั้งเป็นบัญชีเงินเก็บแล้ว' : 'เลิกใช้บัญชีเงินเก็บแล้ว'); } if (c === 'bank-pp') { commit({ op: 'bank', bank: { ...S.bank, pp: e.target.value } }); e.target.blur(); render(); } else if (c === 'bank-from' || c === 'bank-to') { const p = String(V.draft.bank || '').split('>'); p[c === 'bank-to' ? 1 : 0] = e.target.value; V.draft.bank = (p[0] || '') + (p[1] ? '>' + p[1] : ''); } if (c === 'slip-bill') { V.sb = { ...V.sb, [e.target.dataset.id]: e.target.value }; e.target.blur(); render(); } if (c === 'draft-bill') { V.draft.note = 'bill:' + e.target.value; V.draft.tied = true; } if (e.target.dataset.change === 'month') { V.month = e.target.value; render(); } });
 document.addEventListener('keydown', e => {
   if (e.key !== 'Enter' || e.isComposing) return;
   if (e.target.id === 'fq-name') $('#fq-amount').focus(); else if (e.target.id === 'fq-amount') ACT['fixed-add']();

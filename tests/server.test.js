@@ -316,3 +316,8 @@ test('ตั้งชื่อหมวดใหม่: เก็บชื่อ
   go({ type: 'จ่าย', name: 'อาหาร', budget: 500 }); const c = go({ type: 'จ่าย', name: 'อาหาร', label: 'กินข้าว' });
   assert.deepEqual([c.label, c.budget], ['กินข้าว', 500]); assert.equal(s.sheets['หมวดและงบ'].g.filter(r => r[1] === 'อาหาร').length, 1);
 });
+
+test('บัญชีเงินเก็บ: เก็บเฉพาะธนาคารที่ตั้งยอดไว้', () => {
+  const s = makeServer(), key = s.key(), go = bank => JSON.parse(JSON.stringify(s.post({ key, action: 'sync', ops: [{ op: 'bank', bank }] }).state.bank)), acc = { SCB: { bal: 5, at: '2027-01-01 10:00' } };
+  assert.deepEqual(go({ acc, pp: '', sv: 'SCB' }), { acc, pp: '', sv: 'SCB' }); assert.deepEqual(go({ acc, pp: '', sv: 'KBANK' }), { acc, pp: '' });
+});
