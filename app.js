@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.37';
+const VERSION = '1.38';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -328,7 +328,13 @@ function bankMoves(t) {
   const [x, y] = String(t.bank || '').split('>'), to = y === 'PROMPTPAY' ? S.bank.pp : y;
   return t.type === 'จ่าย' ? [[x, -t.amount]] : t.type === 'รับ' ? [[to, t.amount]] : t.type === 'ย้ายเงิน' ? [[x, -t.amount], [to, t.amount]] : [];
 }
-const bankTx = b => S.tx.filter(t => t.date > S.bank.acc[b].at && bankMoves(t).some(m => m[0] === b));
+/* สลิปบอกเวลาแค่นาที รายการที่เกิดติดกับตอนใส่ยอดจึงไม่รู้ว่ายอดนั้นรวมแล้วหรือยัง
+   inc = รวมแล้ว (แอปเห็นก่อนกดบันทึก หรือผู้ใช้ตอบ), add = ยังไม่รวม ต้องนับเพิ่ม */
+const minBefore = (at, n) => new Date(Date.parse(at.replace(' ', 'T') + ':00Z') - n * 6e4).toISOString().slice(0, 16).replace('T', ' ');
+const nearSet = b => { const a = S.bank.acc[b], from = minBefore(a.at, a.inc ? 5 : 0), known = [...(a.inc || []), ...(a.add || [])]; return S.tx.filter(t => t.date >= from && t.date <= a.at && !known.includes(t.id) && bankMove(t, b)); };
+/** เงินเข้ามากกว่ายอดที่ใส่ไว้ (บวกเงินออกหลังจากนั้น) ยอดนั้นย่อมยังไม่รวม ไม่ต้องถาม */
+const sureNew = (t, b) => { const a = S.bank.acc[b], m = bankMove(t, b); return m > 0 && m > a.bal + S.tx.reduce((s, x) => s + (x.date >= t.date && x.date <= a.at ? Math.max(0, -bankMove(x, b)) : 0), 0); };
+const bankTx = b => { const a = S.bank.acc[b], near = nearSet(b).filter(t => sureNew(t, b)); return S.tx.filter(t => (t.date > a.at || (a.add || []).includes(t.id) || near.includes(t)) && bankMoves(t).some(m => m[0] === b)); };
 const bankMove = (t, b) => round(bankMoves(t).reduce((a, m) => a + (m[0] === b ? m[1] : 0), 0));
 const bankBal = b => round(bankTx(b).reduce((a, t) => a + bankMove(t, b), S.bank.acc[b].bal));
 const bankSum = () => round(accs().reduce((a, b) => a + bankBal(b), 0));
@@ -531,6 +537,26 @@ function oldCard() {
   const xs = oldBills(), n = xs.filter(x => x.on).length;
   return xs.length ? `<section class="card due"><b style="font-weight:600">พบสลิปบิลของรอบนี้ ${xs.length} ใบ</b><p class="sm mut" style="margin:4px 0 8px">ติ๊กใบที่ใช่ แอปจะใช้ยอดจริงแทนที่กดเองไว้</p>${xs.map(({ t, g, on }) => `<button class="tx" role="checkbox" aria-checked="${on}" data-act="old-pick" data-id="${esc(t.id)}" data-v="${on ? '' : 1}"><i class="tick">${on ? svg('M5 12.5l4.5 4.5L19 7', 14, 3) : ''}</i><span class="grow"><span class="n" style="display:block">${esc(g.f.name)}</span><span class="xs mut">${esc(t.name)} · ${shortDate(t.date)}</span></span><span class="a">${num(t.amount)}</span></button>`).join('')}<div class="row" style="gap:8px;margin-top:12px">${n ? `<button class="btn grow" data-act="old-yes">ใช้ยอดจริง ${n} บิล</button>` : ''}<button class="btn line ${n ? '' : 'grow'}" style="${n ? 'width:110px' : ''}" data-act="old-no">ไม่ใช้</button></div></section>` : '';
 }
+/** โอนหาตัวเองที่ไม่รู้ว่าเข้าธนาคารไหน เงินก้อนนั้นจะหายไปจากยอดรวม จึงต้องถาม */
+const lostMove = () => S.tx.filter(t => { const [x, y] = String(t.bank || '').split('>'); return t.type === 'ย้ายเงิน' && S.bank.acc[x] && t.date > S.bank.acc[x].at && (!y || (y === 'PROMPTPAY' && !S.bank.pp)); }).sort(newest)[0];
+function lostCard() {
+  const t = lostMove(); if (!t) return '';
+  const [x, y] = t.bank.split('>');
+  return `<section class="card due"><b style="font-weight:600">โอนให้ตัวเอง ${num(t.amount)} เข้าธนาคารไหน</b><p class="sm mut" style="margin:4px 0 10px">จาก${BANKS[x][1]} ${shortDate(t.date)} ${t.date.slice(11)}${y ? ' ผ่านพร้อมเพย์ เลือกครั้งเดียว แอปจำไว้' : ' สลิปไม่บอกธนาคารปลายทาง'}</p><div class="grid" style="margin-top:0">${accs().filter(b => b !== x).map(b => `<button class="chip" data-act="lost-to" data-id="${esc(t.id)}" data-v="${b}">${BANKS[b][1]}</button>`).join('')}</div></section>`;
+}
+/** รายการที่เกิดพร้อมกับตอนใส่ยอด ถามว่ายอดนั้นรวมแล้วหรือยัง */
+function nearCard() {
+  for (const b of accs()) {
+    const a = S.bank.acc[b], t = nearSet(b).filter(x => !sureNew(x, b)).sort(newest)[0];
+    if (t) return `<section class="card due"><b style="font-weight:600">ยอด ${BANKS[b][1]} รวมรายการนี้แล้วหรือยัง</b><p class="sm mut" style="margin:4px 0 12px">${bankMove(t, b) > 0 ? 'เงินเข้า' : 'เงินออก'} ${num(t.amount)} เวลา ${t.date.slice(11)} · ${esc(t.name || t.type)}<br>คุณใส่ยอด ${num(a.bal)} ไว้ตอน ${a.at.slice(11)} ใกล้กันมาก</p><div class="row" style="gap:8px"><button class="btn line grow" data-act="near" data-id="${esc(t.id)}" data-b="${b}" data-v="inc">รวมแล้ว</button><button class="btn line grow" data-act="near" data-id="${esc(t.id)}" data-b="${b}" data-v="add">ยังไม่รวม</button></div></section>`;
+  }
+  return '';
+}
+/** ยอดติดลบ = มีเงินเข้าที่แอปไม่เห็น */
+function minusCard() {
+  const b = accs().find(x => bankBal(x) < 0);
+  return b ? `<section class="card due"><b style="font-weight:600">ยอด ${BANKS[b][1]} ไม่น่าถูก</b><p class="sm mut" style="margin:4px 0 12px">คิดแล้วติดลบ ${num(-bankBal(b))} น่าจะมีเงินเข้าที่ไม่มีสลิป</p><button class="btn" data-act="bank-edit" data-v="${b}">ใส่ยอดจริง</button></section>` : '';
+}
 /** แจ้งยอดที่แอปตัดให้เอง ค้างไว้จนกว่าจะกด */
 function autoCard() {
   const seen = get('autoSeen', []), t = inRound(curRound()).filter(x => x.src === 'หักอัตโนมัติ' && !seen.includes(x.id)).sort(newest)[0];
@@ -577,7 +603,7 @@ const PAGES = {
 <div class="bar" role="img" aria-label="รายรับ ${num(t.inn)} ใช้ไป ${num(t.out)} เก็บ ${num(t.save)}">${base ? seg(t.out, 'spend') + seg(t.save, 'main') + seg(Math.max(t.left, 0), 'rest') : ''}</div>
 <div class="three"><div><span class="xs mut">รายรับ</span><b>${num(t.inn)}</b></div><div><span class="xs over">ใช้ไป</span><b>${num(t.out)}</b></div><div><span class="xs">เก็บ</span><b>${t.save < 0 ? '−' : ''}${num(t.save)}</b></div></div>
 ${S.slips.length ? `<button class="banner" data-go="slips">${svg(I.slip)}<span class="grow">สลิปรอตรวจ ${S.slips.length} ใบ</span><span>ตรวจเลย</span></button>` : ''}${notice()}
-${payCard()}${dupCard()}${autoCard()}${V.month === curMonth() ? askCard(1) : ''}${dueCard()}${dayCard()}${bankCard()}${billCard()}${S.plan?.income ? aheadLink() + safeLink() : ''}
+${payCard()}${dupCard()}${lostCard() || nearCard() || minusCard()}${autoCard()}${V.month === curMonth() ? askCard(1) : ''}${dueCard()}${dayCard()}${bankCard()}${billCard()}${S.plan?.income ? aheadLink() + safeLink() : ''}
 <div class="row between" style="margin-top:16px"><h2>ล่าสุด</h2>${rows.length ? '<button class="plain" data-go="list">ดูทั้งหมด</button>' : ''}</div>
 ${rows.map(r => txRow(r, true)).join('') || '<p class="empty">ยังไม่มีรายการในเดือนนี้ แตะปุ่ม + เพื่อจดรายการแรก</p>'}`);
   },
@@ -672,7 +698,7 @@ ${bs.length ? `<label class="field"><span>บัญชีไหนคือเ�
     const b = V.bk.id, a = S.bank.acc[b], tx = a ? bankTx(b).sort(newest).slice(0, 50) : [];
     return sub(BANKS[b][1], `${a ? `<div style="margin-top:14px">${bankOne(b)}</div>${big(baht(bankBal(b)))}` : ''}
 <label class="field"><span>${a ? 'ปรับให้ตรงกับยอดจริงตอนนี้' : 'ยอดเงินในแอปธนาคารตอนนี้'}</span><input class="input" inputmode="decimal" data-input="bk-bal" value="${esc(V.bk.bal)}" placeholder="เช่น 5000"></label>
-<button class="btn" style="margin-top:12px" data-act="bank-save">บันทึกยอด</button><p class="xs mut" style="margin-top:8px">รายการก่อนเวลาที่กดบันทึกจะไม่ถูกหักซ้ำ เพราะยอดนี้รวมไว้แล้ว</p>
+<button class="btn" style="margin-top:12px" data-act="bank-save">บันทึกยอด</button><p class="xs mut" style="margin-top:8px">เปิดแอปธนาคารดูยอดล่าสุดก่อนใส่ รายการก่อนหน้านี้จะไม่ถูกนับซ้ำ</p>
 ${a ? `<h2 style="margin:26px 0 8px">หลังตั้งยอด</h2>${tx.map(t => { const m = bankMove(t, b); return `<div class="tx"><span class="grow"><span class="n" style="display:block">${esc(t.name || catLabel(t.cat, t.type) || t.type)}</span><span class="xs mut">${t.type} · ${shortDate(t.date)} ${t.date.slice(11)}</span></span><span class="a ${m > 0 ? 'in' : ''}">${m > 0 ? '+' : m < 0 ? '−' : ''}${num(m)}</span></div>`; }).join('') || '<p class="empty">ยังไม่มีเงินเข้าออก</p>'}<button class="btn warn" style="margin-top:18px" data-act="bank-del">เอาธนาคารนี้ออก</button>` : ''}`, 'banks');
   },
   canada() {
@@ -909,6 +935,17 @@ const ACT = {
     if (!label || label === old) return; if (catsOf('จ่าย').some(x => x.name !== d.v && catLabel(x.name) === label)) return toast('มีหัวข้อชื่อนี้อยู่แล้ว');
     commit({ op: 'cat', row: { ...c, label } }); render(); toast(`เปลี่ยนเป็น ${label} แล้ว`, [{ op: 'cat', row: { ...c, label: c.label || '' } }]);
   },
+  'lost-to': d => {
+    const t = S.tx.find(x => x.id === d.id), [x, y] = t.bank.split('>'), old = S.bank;
+    if (y) commit({ op: 'bank', bank: { ...old, pp: d.v } }); else commit({ op: 'tx', row: { ...t, bank: `${x}>${d.v}` } });
+    render(); toast(`เข้า${BANKS[d.v][1]}แล้ว`, [y ? { op: 'bank', bank: old } : { op: 'tx', row: t }]);
+  },
+  near: d => {
+    const old = S.bank, a = old.acc[d.b];
+    const inc = a.inc || S.tx.filter(t => t.date >= minBefore(a.at, 5) && t.date < a.at).map(t => t.id); // ยอดที่ตั้งก่อน 1.38 ไม่ย้อนถามรายการก่อนหน้า
+    commit({ op: 'bank', bank: { ...old, acc: { ...old.acc, [d.b]: { ...a, inc, [d.v]: [...(d.v === 'inc' ? inc : a.add || []), d.id] } } } });
+    render(); toast(d.v === 'add' ? 'นับเพิ่มให้แล้ว' : 'ใช้ยอดเดิม', [{ op: 'bank', bank: old }]);
+  },
   'auto-ok': d => { set('autoSeen', [...get('autoSeen', []), d.id].slice(-60)); render(); },
   'auto-no': d => { const t = S.tx.find(x => x.id === d.id); set('autoNo', [...get('autoNo', []), t.id].slice(-60)); commit({ op: 'txdel', id: t.id }); render(); toast('เอาออกแล้ว บิลกลับเป็นยังไม่จ่าย', [{ op: 'tx', row: t }]); },
   'goal-in': () => openDraft({ type: 'เก็บ', goal: V.goal.id }),
@@ -975,7 +1012,8 @@ const ACT = {
   'bank-save': () => {
     const n = money(V.bk.bal), b = V.bk.id;
     if (n === null || Number.isNaN(n)) return toast('ใส่ยอดเป็นตัวเลข');
-    commit({ op: 'bank', bank: { ...S.bank, acc: { ...S.bank.acc, [b]: { bal: n, at: now() } } } });
+    const at = now(), from = minBefore(at, 5), near = x => x.date >= from && x.date <= at;
+    commit({ op: 'bank', bank: { ...S.bank, acc: { ...S.bank.acc, [b]: { bal: n, at, inc: [...S.tx.filter(near).map(t => t.id), ...S.slips.filter(near).map(s => 't-' + s.id)].slice(-30) } } } });
     go('banks'); toast(`ตั้งยอด ${BANKS[b][1]} แล้ว`);
   },
   'bank-del': () => {

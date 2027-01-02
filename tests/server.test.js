@@ -211,6 +211,7 @@ test('ยอดธนาคาร: เก็บเฉพาะค่าที่
   const s = makeServer(), key = s.key(), go = ops => JSON.parse(JSON.stringify(s.post({ key, action: 'sync', ops }).state.bank));
   assert.equal(go([]), null);
   assert.deepEqual(go([{ op: 'bank', bank: { acc: { KBANK: { bal: 100.5, at: '2027-01-02 07:00' }, '<b>': { bal: 1, at: '2027-01-02 07:00' }, SCB: { bal: 'x', at: '' } }, pp: 'SCB' } }]), { acc: { KBANK: { bal: 100.5, at: '2027-01-02 07:00' } }, pp: '' });
+  assert.deepEqual(go([{ op: 'bank', bank: { acc: { KBANK: { bal: 1, at: '2027-01-02 07:00', inc: [], add: ['t-a1', '<b>'] } }, pp: '' } }]).acc.KBANK, { bal: 1, at: '2027-01-02 07:00', inc: [], add: ['t-a1'] });
   assert.deepEqual(go([{ op: 'bank', bank: { acc: {}, pp: '' } }]), { acc: {}, pp: '' });
 });
 
