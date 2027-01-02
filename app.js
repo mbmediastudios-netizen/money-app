@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.10';
+const VERSION = '1.11';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -183,6 +183,17 @@ function isMe(name) {
 // โอนหาตัวเองที่ยืนยันเป็นรายจ่ายไปแล้ว
 const selfPaid = () => S.tx.filter(t => t.type === 'จ่าย' && t.src === 'จากสลิป' && isMe(t.name));
 
+/** งบใช้ต่อวัน: ไม่นับบิลประจำเดือน (หักไว้แล้ว) และการโอนหาตัวเอง */
+function dayBudget() {
+  const m = thisMonth(), st = fixedStatus(m), p = S.plan || {}, rest = (p.income || 0) - st.total - (p.save || 0), days = new Date(+m.slice(0, 4), +m.slice(5), 0).getDate();
+  if (!p.income || rest <= 0) return null;
+  const skip = new Set([...st.rows.filter(x => x.hit).map(x => x.hit.id), ...selfPaid().map(t => t.id)]), day = now().slice(0, 10), ahead = days - +day.slice(8);
+  const all = inMonth(m).filter(t => t.type === 'จ่าย' && !skip.has(t.id) && t.date.slice(0, 10) <= day), add = xs => round(xs.reduce((a, t) => a + t.amount, 0));
+  const limit = Math.floor(rest / days), used = add(all.filter(t => t.date.startsWith(day)));
+  return { limit, used, over: round(used - limit), ahead, next: ahead ? Math.floor((rest - add(all)) / ahead) : 0 };
+}
+const dayWarn = () => { const b = dayBudget(); return b && b.over > 0 ? ` วันนี้เกินงบ ${num(b.over)} บาท` : ''; };
+
 const cameFrom = {};
 const backTo = (page, d) => cameFrom[page] || d;
 
@@ -219,6 +230,12 @@ function notice() {
 }
 
 const minus = n => (n < 0 ? '−' : '') + num(n);
+function dayCard() {
+  const b = V.month === thisMonth() && dayBudget();
+  if (!b) return '';
+  const near = b.over <= 0 && b.used >= b.limit * .8, pc = Math.min(100, Math.round(b.used / b.limit * 100));
+  return `<button class="card bankcard" data-go="fixed"><span class="row between"><span style="font-weight:600">ใช้วันนี้</span><span><b class="${b.over > 0 ? 'over' : ''}" style="font-size:20px;font-weight:600">${num(b.used)}</b> <span class="sm mut">จาก ${num(b.limit)}</span></span></span><span class="meter" style="display:block;height:10px"><i style="width:${pc}%;${b.over > 0 || near ? 'background:var(--spend)' : ''}"></i></span><span class="sm ${b.over > 0 ? 'over' : 'mut'}" style="display:block;margin-top:8px;font-weight:${b.over > 0 ? 600 : 400}">${b.over > 0 ? `เกินงบวันนี้ ${num(b.over)} บาท` : near ? `ใกล้ครบงบแล้ว เหลือ ${num(b.over)} บาท` : `วันนี้ใช้ได้อีก ${num(b.over)} บาท`}</span>${b.ahead && b.over > 0 ? `<span class="xs mut" style="display:block;margin-top:2px">${b.next > 0 ? `จากพรุ่งนี้ใช้ได้เฉลี่ยวันละ ${num(b.next)} บาท` : 'เงินใช้ของเดือนนี้หมดแล้ว'}</span>` : ''}</button>`;
+}
 function bankCard() {
   const bs = accs();
   if (!bs.length) return `<button class="set" style="margin-top:18px;border-bottom:1px solid var(--line)" data-go="banks"><span class="grow">ดูยอดเงินแต่ละธนาคาร<small>ใส่ยอดครั้งแรก แล้วระบบบวกลบให้จากสลิป</small></span>${svg(I.next, 18, 2)}</button>`;
@@ -242,7 +259,7 @@ const PAGES = {
 <div class="bar" role="img" aria-label="รายรับ ${num(t.inn)} ใช้ไป ${num(t.out)} เก็บ ${num(t.save)}">${base ? seg(t.out, 'spend') + seg(t.save, 'main') + seg(Math.max(t.left, 0), 'rest') : ''}</div>
 <div class="three"><div><span class="xs mut">รายรับ</span><b>${num(t.inn)}</b></div><div><span class="xs over">ใช้ไป</span><b>${num(t.out)}</b></div><div><span class="xs">เก็บ</span><b>${t.save < 0 ? '−' : ''}${num(t.save)}</b></div></div>
 ${S.slips.length ? `<button class="banner" data-go="slips">${svg(I.slip)}<span class="grow">สลิปรอตรวจ ${S.slips.length} ใบ</span><span>ตรวจเลย</span></button>` : ''}${notice()}
-${bankCard()}
+${dayCard()}${bankCard()}
 <div class="row between" style="margin-top:16px"><h2>ล่าสุด</h2>${rows.length ? '<button class="plain" data-go="list">ดูทั้งหมด</button>' : ''}</div>
 ${rows.map(r => txRow(r, true)).join('') || '<p class="empty">ยังไม่มีรายการในเดือนนี้ แตะปุ่ม + เพื่อจดรายการแรก</p>'}`);
   },
@@ -397,7 +414,7 @@ function confirmSlips(list) {
     ops.push({ op: 'tx', row }, { op: 'slip', id: s.id, status: 'ยืนยันแล้ว' });
     undo.push({ op: 'txdel', id: row.id }, { op: 'slip', id: s.id, status: 'รอตรวจ', slip: s });
   });
-  commit(...ops); slipsDone(); toast(list.length > 1 ? `ยืนยันแล้ว ${list.length} รายการ` : 'ยืนยันแล้ว', undo);
+  commit(...ops); slipsDone(); toast((list.length > 1 ? `ยืนยันแล้ว ${list.length} รายการ` : 'ยืนยันแล้ว') + (list.some(s => slipDraft(s).type === 'จ่าย' && slipDraft(s).date.slice(0, 10) === now().slice(0, 10)) ? dayWarn() : ''), undo);
 }
 function saveDraft() {
   const d = V.draft, a = round(Number(d.v));
@@ -411,7 +428,7 @@ function saveDraft() {
   else if (d.src === 'จากสลิป') ops.push(...shopOp(row));
   commit(...ops);
   if (!d.slip && !V.q) V.month = row.date.slice(0, 7);
-  go(d.from === 'goal' ? 'savings' : d.from === 'slips' && !S.slips.length ? backTo('slips', 'home') : d.from); toast('บันทึกแล้ว');
+  go(d.from === 'goal' ? 'savings' : d.from === 'slips' && !S.slips.length ? backTo('slips', 'home') : d.from); toast('บันทึกแล้ว' + (row.type === 'จ่าย' && row.date.slice(0, 10) === now().slice(0, 10) ? dayWarn() : ''));
 }
 
 /* ---------- PIN ---------- */
