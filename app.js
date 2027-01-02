@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.38';
+const VERSION = '1.39';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -600,8 +600,8 @@ const PAGES = {
     const seg = (v, c) => v > 0 ? `<i style="flex:${v} 1 0;background:var(--${c})"></i>` : '';
     return tabPage(`<div class="row between">${monthPick()}<span class="grow"></span><button class="icon" style="margin-right:-10px" data-go="settings" aria-label="ตั้งค่า">${svg(I.gear)}</button></div>
 <div class="row between" style="margin-top:8px"><h1 class="mut" style="font-size:15px;font-weight:400">${t.left < 0 ? 'ใช้เกินรายรับ' : 'เงินที่ใช้ได้'}</h1><span id="status" class="xs mut" role="status">${status()}</span></div>${big(baht(t.left))}
-<div class="bar" role="img" aria-label="รายรับ ${num(t.inn)} ใช้ไป ${num(t.out)} เก็บ ${num(t.save)}">${base ? seg(t.out, 'spend') + seg(t.save, 'main') + seg(Math.max(t.left, 0), 'rest') : ''}</div>
-<div class="three"><div><span class="xs mut">รายรับ</span><b>${num(t.inn)}</b></div><div><span class="xs over">ใช้ไป</span><b>${num(t.out)}</b></div><div><span class="xs">เก็บ</span><b>${t.save < 0 ? '−' : ''}${num(t.save)}</b></div></div>
+<div class="bar" role="img" aria-label="รายรับ ${num(t.inn)} ใช้ไป ${num(t.out)} ${t.save < 0 ? 'ถอนเงินเก็บ' : 'เก็บ'} ${num(t.save)}">${base ? seg(t.out, 'spend') + seg(t.save, 'main') + seg(Math.max(t.left, 0), 'rest') : ''}</div>
+<div class="three"><div><span class="xs mut">รายรับ</span><b>${num(t.inn)}</b></div><div><span class="xs over">ใช้ไป</span><b>${num(t.out)}</b></div><div><span class="xs">${t.save < 0 ? 'ถอนเงินเก็บ' : 'เก็บ'}</span><b>${num(t.save)}</b></div></div>
 ${S.slips.length ? `<button class="banner" data-go="slips">${svg(I.slip)}<span class="grow">สลิปรอตรวจ ${S.slips.length} ใบ</span><span>ตรวจเลย</span></button>` : ''}${notice()}
 ${payCard()}${dupCard()}${lostCard() || nearCard() || minusCard()}${autoCard()}${V.month === curMonth() ? askCard(1) : ''}${dueCard()}${dayCard()}${bankCard()}${billCard()}${S.plan?.income ? aheadLink() + safeLink() : ''}
 <div class="row between" style="margin-top:16px"><h2>ล่าสุด</h2>${rows.length ? '<button class="plain" data-go="list">ดูทั้งหมด</button>' : ''}</div>
