@@ -168,7 +168,7 @@ function applyOp_(op) {
   else if (op.op === 'goaldel' && op.id) { if (read_('goal').some(byId_(op.id))) put_('goal', { closed: 'ใช่' }, byId_(op.id)); }
   else if (op.op === 'fixed' && w.id) { w.closed = ''; put_('fixed', w, byId_(w.id)); }
   else if (op.op === 'fixeddel' && op.id) { if (read_('fixed').some(byId_(op.id))) put_('fixed', { closed: 'ใช่' }, byId_(op.id)); }
-  else if (op.op === 'plan') PropertiesService.getScriptProperties().setProperty('PLAN', JSON.stringify({ income: Number(op.plan && op.plan.income) || 0, save: Number(op.plan && op.plan.save) || 0 }));
+  else if (op.op === 'plan') PropertiesService.getScriptProperties().setProperty('PLAN', JSON.stringify(planClean_(op.plan || {})));
   else if (op.op === 'bank') PropertiesService.getScriptProperties().setProperty('BANK', JSON.stringify(bankClean_(op.bank)));
   else if (op.op === 'cat' && w.name) put_('cat', w, function (r) { return r.type === w.type && r.name === w.name; });
   else if (op.op === 'shop' && w.name) { w.at = now_(); put_('shop', w, function (r) { return r.name === w.name && r.type === w.type; }); }
@@ -184,6 +184,15 @@ function bankClean_(b) {
     if (ok.test(k) && a && isFinite(a.bal) && /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(a.at)) r.acc[k] = { bal: Number(a.bal), at: a.at };
   });
   if (ok.test(b.pp) && r.acc[b.pp]) r.pp = b.pp;
+  return r;
+}
+
+/** รายได้ เงินเก็บ และเงินเดือนประจำ (day วันที่เข้า, bank ธนาคาร, from เดือนที่เริ่ม, skip เดือนที่ผู้ใช้ลบเอง) */
+function planClean_(p) {
+  var r = { income: Number(p.income) || 0, save: Number(p.save) || 0 }, d = Math.floor(Number(p.day));
+  if (d >= 1 && d <= 31) r.day = d;
+  if (/^[A-Z]{2,9}$/.test(p.bank || '')) r.bank = p.bank;
+  ['from', 'skip'].forEach(function (k) { if (/^\d{4}-\d\d$/.test(p[k] || '')) r[k] = p[k]; });
   return r;
 }
 
@@ -254,6 +263,9 @@ function addNotice_(bank, text) {
   var rows = read_('slip');
   if (rows.some(byId_(s.id))) return { ok: true, result: 'duplicate' };
   if (rows.some(function (r) { return !isNotice_(r) && r.status !== 'ข้าม' && sameMoney_(r, s); })) return { ok: true, result: 'duplicate' };
+  // เงินเดือนประจำที่แอปเพิ่มให้แล้ว (ธนาคารอาจจ่ายก่อนหรือหลังวันที่ตั้งไว้)
+  var day = function (d) { return +Utilities.parseDate(d, TZ, 'yyyy-MM-dd HH:mm') / 864e5; };
+  if (s.amount && read_('tx').some(function (r) { return /^pay-/.test(r.id) && !r.del && r.amount === s.amount && r.bank === s.bank && r.date && Math.abs(day(r.date) - day(at)) <= 4; })) return { ok: true, result: 'duplicate' };
   put_('slip', s, byId_(s.id));
   return { ok: true, result: s.amount ? 'added' : 'added_no_amount' };
 }

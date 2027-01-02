@@ -247,3 +247,11 @@ test('แจ้งเตือนเงินเข้าไม่นับซ�
   s.props.PARSER = '1'; st = go({ action: 'sync' }).state;
   assert.deepEqual(st.slips.filter(x => x.id.startsWith('n-')).map(x => [x.type, x.amount]), [['รับ', 100], ['รับ', 101]]);
 });
+
+test('เงินเดือนประจำ: เก็บค่าถูกต้อง และแจ้งเตือนยอดเดียวกันไม่นับซ้ำ', () => {
+  const s = makeServer(), key = s.key(), go = b => JSON.parse(JSON.stringify(s.post({ key, ...b }))), at = new Date(Date.now() + 7 * 36e5).toISOString().slice(0, 10) + ' 06:00';
+  assert.deepEqual(go({ action: 'sync', ops: [{ op: 'plan', plan: { income: 30000, save: 1, day: '25', bank: 'KBANK', from: '2027-01', skip: 'x', z: 1 } }] }).state.plan, { income: 30000, save: 1, day: 25, bank: 'KBANK', from: '2027-01' });
+  go({ action: 'sync', ops: [{ op: 'tx', row: { id: 'pay-2027-01', date: at, type: 'รับ', amount: 30000, bank: '>KBANK', name: 'เงินเดือน', src: 'เพิ่มให้เอง' } }] });
+  assert.equal(go({ action: 'notice', bank: 'KBANK', text: 'เงินเข้า 30,000.00 บาท' }).result, 'duplicate');
+  assert.equal(go({ action: 'notice', bank: 'KBANK', text: 'เงินเข้า 500.00 บาท' }).result, 'added');
+});
