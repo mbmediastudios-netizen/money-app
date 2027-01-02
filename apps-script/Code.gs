@@ -193,6 +193,11 @@ function planClean_(p) {
   if (d >= 1 && d <= 31) r.day = d;
   if (/^[A-Z]{2,9}$/.test(p.bank || '')) r.bank = p.bank;
   ['from', 'skip'].forEach(function (k) { if (/^\d{4}-\d\d$/.test(p[k] || '')) r[k] = p[k]; });
+  // แผนสำรองตกงาน: days วันที่ได้ค่าชดเชย, sso นับประกันสังคม, live ค่ากินใช้, cut บิลที่หยุดได้, n จำนวนเดือน
+  ['days', 'sso', 'live', 'cut', 'n'].forEach(function (k) {
+    var v = (p.safe || {})[k];
+    if (v !== '' && v !== null && v !== undefined && isFinite(v) && Number(v) >= 0) (r.safe = r.safe || {})[k] = Number(v);
+  });
   // เงินเดือนเฉพาะเดือนที่ต่างจากปกติ { '2027-02': 58000 }
   Object.keys(p.pays || {}).sort().slice(-24).forEach(function (k) {
     if (/^\d{4}-\d\d$/.test(k) && p.pays[k] !== '' && isFinite(p.pays[k]) && Number(p.pays[k]) >= 0) (r.pays = r.pays || {})[k] = Number(p.pays[k]);

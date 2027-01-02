@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.22';
+const VERSION = '1.23';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -70,7 +70,7 @@ async function call(url, body) {
 }
 const ERR = { bad_key: 'รหัสเชื่อมต่อไม่ถูกต้อง', busy: 'ชีตกำลังถูกใช้งาน ลองใหม่อีกครั้ง', not_app: 'ลิงก์ตัวกลางยังเปิดไม่ถูกแบบ ตอน Deploy ต้องเลือก Who has access เป็น Anyone', offline: 'ต่อเน็ตไม่ได้ รายการรอส่งอยู่ในเครื่อง' };
 const errText = r => ERR[r.error] || r.message || 'เชื่อมต่อไม่สำเร็จ ลองใหม่อีกครั้ง';
-const LIVE = ['home', 'slips', 'list', 'savings', 'summary', 'settings', 'fixed', 'banks', 'ahead'];
+const LIVE = ['home', 'slips', 'list', 'savings', 'summary', 'settings', 'fixed', 'banks', 'ahead', 'safe'];
 // ไม่วาดทับหน้าที่กำลังพิมพ์อยู่
 const canDraw = () => !locked && LIVE.includes(V.page) && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName);
 // แสดงสถานะเฉพาะตอนเปิดแอปหรือสั่งเอง รอบที่เช็กเบื้องหลังทำเงียบ ๆ
@@ -311,6 +311,20 @@ function aheadRounds() {
     return r;
   });
 }
+/* แผนสำรองตกงาน: ประกันสังคมกรณีถูกเลิกจ้าง 60% ของค่าจ้าง เพดาน 17,500 ไม่เกิน 180 วัน (ใช้ถึงปี 2571) */
+const SSO = { rate: .6, cap: 17500, months: 6 };
+const TENURE = [[0, 'ไม่นับค่าชดเชย'], [30, '120 วัน – ไม่ถึง 1 ปี'], [90, '1 – ไม่ถึง 3 ปี'], [180, '3 – ไม่ถึง 6 ปี'], [240, '6 – ไม่ถึง 10 ปี'], [300, '10 – ไม่ถึง 20 ปี'], [400, '20 ปีขึ้นไป']];
+function safePlan() {
+  const p = S.plan || {}, c = p.safe || {}, all = round(S.fixed.filter(f => !onlyMonth(f)).reduce((a, f) => a + f.amount, 0)), spare = round((p.income || 0) - all);
+  const n = c.n || 6, live = c.live ?? Math.max(0, round(spare - (p.save || 0))), cut = Math.min(c.cut || 0, all), need = round(all - cut + live);
+  const sso = c.sso ? Math.round(Math.min(p.income || 0, SSO.cap) * SSO.rate) : 0, lump = Math.round((p.income || 0) / 30 * (c.days || 0));
+  const target = Math.max(0, Math.ceil((need * n - sso * Math.min(n, SSO.months) - lump) / 100) * 100), have = S.goals.some(g => g.id === 'g-safe') ? saved('g-safe') : 0;
+  // ถ้าตกงานวันนี้: เงินที่ใช้ได้จริง + ค่าชดเชย + ประกันสังคม อยู่ได้กี่เดือน
+  let pool = Math.max(0, billCheck()?.free ?? 0) + lump, last = 0;
+  if (need > 0) for (let i = 0; i < 60; i++) { pool += i < SSO.months ? sso : 0; if (pool < need) { last = i + pool / need; break; } pool -= need; last = i + 1; }
+  return { c, n, all, live, cut, need, sso, lump, target, have, gap: Math.max(0, round(target - have)), last: Math.floor(last * 10) / 10, spare, save: p.save || 0 };
+}
+const safeLink = () => `<button class="set" style="border-bottom:1px solid var(--line)" data-go="safe"><span class="grow">แผนสำรองตกงาน<small>ต้องมีเท่าไร และเก็บเดือนละเท่าไรถึงพอ</small></span>${svg(I.next, 18, 2)}</button>`;
 const aheadLink = () => `<button class="set" style="border-bottom:1px solid var(--line);margin-top:12px" data-go="ahead"><span class="grow">วางแผน 6 เดือน<small>ใส่เงินเดือนแต่ละเดือน ดูว่าเหลือใช้เท่าไร</small></span>${svg(I.next, 18, 2)}</button>`;
 const dueText = n => n < 0 ? `เลยกำหนด ${-n} วัน` : n === 0 ? 'ครบกำหนดวันนี้' : n === 1 ? 'พรุ่งนี้' : `อีก ${n} วัน`;
 function payCard() {
@@ -350,7 +364,7 @@ const PAGES = {
 <div class="bar" role="img" aria-label="รายรับ ${num(t.inn)} ใช้ไป ${num(t.out)} เก็บ ${num(t.save)}">${base ? seg(t.out, 'spend') + seg(t.save, 'main') + seg(Math.max(t.left, 0), 'rest') : ''}</div>
 <div class="three"><div><span class="xs mut">รายรับ</span><b>${num(t.inn)}</b></div><div><span class="xs over">ใช้ไป</span><b>${num(t.out)}</b></div><div><span class="xs">เก็บ</span><b>${t.save < 0 ? '−' : ''}${num(t.save)}</b></div></div>
 ${S.slips.length ? `<button class="banner" data-go="slips">${svg(I.slip)}<span class="grow">สลิปรอตรวจ ${S.slips.length} ใบ</span><span>ตรวจเลย</span></button>` : ''}${notice()}
-${payCard()}${dupCard()}${dueCard()}${dayCard()}${bankCard()}${billCard()}${S.plan?.income ? aheadLink() : ''}
+${payCard()}${dupCard()}${dueCard()}${dayCard()}${bankCard()}${billCard()}${S.plan?.income ? aheadLink() + safeLink() : ''}
 <div class="row between" style="margin-top:16px"><h2>ล่าสุด</h2>${rows.length ? '<button class="plain" data-go="list">ดูทั้งหมด</button>' : ''}</div>
 ${rows.map(r => txRow(r, true)).join('') || '<p class="empty">ยังไม่มีรายการในเดือนนี้ แตะปุ่ม + เพื่อจดรายการแรก</p>'}`);
   },
@@ -415,7 +429,7 @@ ${st.rows.length ? `<div class="meter" role="img" aria-label="จ่ายแล
 ${(() => { const xs = S.fixed.filter(f => onlyMonth(f) > m).sort((a, b) => a.id.localeCompare(b.id)); return xs.length ? `<h2 style="margin-top:28px">เพิ่มเฉพาะเดือน</h2>${xs.map(f => `<button class="tx" data-act="fixed-edit" data-id="${esc(f.id)}"><span class="grow"><span class="n" style="display:block">${esc(f.name)}</span><span class="xs mut">${f.day ? `${f.day} ` : ''}${monthName(onlyMonth(f))}</span></span><span class="a">${num(f.amount)}</span></button>`).join('')}` : ''; })()}
 <h2 style="margin-top:32px">คำนวณเงินใช้ต่อวัน</h2><div class="row" style="gap:8px;align-items:flex-start"><label class="field grow"><span>รายได้ต่อเดือน</span><input class="input" inputmode="decimal" data-input="plan-income" value="${p.income || ''}" placeholder="เช่น 30000"></label><label class="field grow"><span>อยากเก็บต่อเดือน</span><input class="input" inputmode="decimal" data-input="plan-save" value="${p.save || ''}" placeholder="0"></label></div>
 <div id="plan" aria-live="polite">${planResult()}</div>
-${p.income ? aheadLink() : ''}<h2 style="margin-top:32px">เงินเดือนประจำ</h2>${p.income ? `<div class="row" style="gap:8px;align-items:flex-start"><label class="field grow"><span>เข้าทุกวันที่</span><select class="input" data-change="pay-day"><option value="">ไม่ได้กำหนด</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${p.day === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label><label class="field grow"><span>เข้าธนาคาร</span><select class="input" data-change="pay-bank"><option value="">ไม่ระบุ</option>${accs().map(b => `<option value="${b}" ${p.bank === b ? 'selected' : ''}>${BANKS[b][1]}</option>`).join('')}</select></label></div><p class="xs mut" style="margin-top:8px">${p.day ? `ทุกวันที่ ${p.day} แอปจะถามว่าเงินเดือนเข้าเท่าไร แก้ยอดได้ทุกเดือน เดือนที่ไม่มีวันนั้นจะใช้วันสุดท้ายของเดือน` : 'เลือกวันที่ แล้วแอปจะถามยอดที่เข้าจริงทุกเดือน'}</p>` : '<p class="sm mut" style="margin-top:6px">ใส่รายได้ต่อเดือนด้านบนก่อน</p>'}`, backTo('fixed', 'summary'));
+${p.income ? aheadLink() + safeLink() : ''}<h2 style="margin-top:32px">เงินเดือนประจำ</h2>${p.income ? `<div class="row" style="gap:8px;align-items:flex-start"><label class="field grow"><span>เข้าทุกวันที่</span><select class="input" data-change="pay-day"><option value="">ไม่ได้กำหนด</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${p.day === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label><label class="field grow"><span>เข้าธนาคาร</span><select class="input" data-change="pay-bank"><option value="">ไม่ระบุ</option>${accs().map(b => `<option value="${b}" ${p.bank === b ? 'selected' : ''}>${BANKS[b][1]}</option>`).join('')}</select></label></div><p class="xs mut" style="margin-top:8px">${p.day ? `ทุกวันที่ ${p.day} แอปจะถามว่าเงินเดือนเข้าเท่าไร แก้ยอดได้ทุกเดือน เดือนที่ไม่มีวันนั้นจะใช้วันสุดท้ายของเดือน` : 'เลือกวันที่ แล้วแอปจะถามยอดที่เข้าจริงทุกเดือน'}</p>` : '<p class="sm mut" style="margin-top:6px">ใส่รายได้ต่อเดือนด้านบนก่อน</p>'}`, backTo('fixed', 'summary'));
   },
   banks() {
     const bs = accs(), self = selfPaid(), rest = Object.keys(BANKS).filter(b => !BANKS[b][3] && !S.bank.acc[b]), first = ['KBANK', 'SCB', 'TTB', 'KTB', 'BBL', 'BAY', 'GSB'].filter(b => rest.includes(b));
@@ -433,6 +447,18 @@ ${bs.length ? `<label class="field"><span class="${lost ? 'over' : ''}">พร�
 <label class="field"><span>${a ? 'ปรับให้ตรงกับยอดจริงตอนนี้' : 'ยอดเงินในแอปธนาคารตอนนี้'}</span><input class="input" inputmode="decimal" data-input="bk-bal" value="${esc(V.bk.bal)}" placeholder="เช่น 5000"></label>
 <button class="btn" style="margin-top:12px" data-act="bank-save">บันทึกยอด</button><p class="xs mut" style="margin-top:8px">รายการก่อนเวลาที่กดบันทึกจะไม่ถูกหักซ้ำ เพราะยอดนี้รวมไว้แล้ว</p>
 ${a ? `<h2 style="margin:26px 0 8px">หลังตั้งยอด</h2>${tx.map(t => { const m = bankMove(t, b); return `<div class="tx"><span class="grow"><span class="n" style="display:block">${esc(t.name || t.cat || t.type)}</span><span class="xs mut">${t.type} · ${shortDate(t.date)} ${t.date.slice(11)}</span></span><span class="a ${m > 0 ? 'in' : ''}">${m > 0 ? '+' : m < 0 ? '−' : ''}${num(m)}</span></div>`; }).join('') || '<p class="empty">ยังไม่มีเงินเข้าออก</p>'}<button class="btn warn" style="margin-top:18px" data-act="bank-del">เอาธนาคารนี้ออก</button>` : ''}`, 'banks');
+  },
+  safe() {
+    if (!S.plan?.income) return sub('แผนสำรองตกงาน', '<p style="margin-top:12px">ใส่รายได้ต่อเดือนกับบิลประจำก่อน</p><button class="btn" style="margin-top:16px" data-go="fixed">ไปใส่ข้อมูล</button>', backTo('safe', 'home'));
+    const r = safePlan(), g = S.goals.find(x => x.id === 'g-safe'), line = (l, v, c = '') => `<div class="row between ${c}" style="margin-top:8px"><span>${l}</span><span>${v}</span></div>`;
+    const sel = (k, l, opts, v) => `<label class="field"><span>${l}</span><select class="input" data-change="safe-${k}">${opts.map(([a, b]) => `<option value="${a}" ${+a === +v ? 'selected' : ''}>${b}</option>`).join('')}</select></label>`;
+    const inp = (k, l, v) => `<label class="field grow"><span>${l}</span><input class="input" inputmode="decimal" data-change="safe-${k}" value="${esc(num(v))}"></label>`;
+    return sub('แผนสำรองตกงาน', `<div class="mut" style="margin-top:12px;font-size:15px">ถ้าตกงานวันนี้ อยู่ได้ราว</div><div class="big ${r.last < 3 ? 'over' : ''}">${r.last >= 60 ? '60+' : r.last} เดือน</div>
+<section class="card"><div class="row between"><b style="font-weight:600">ต้องมีสำรอง</b><b style="font-size:20px;font-weight:600">${num(r.target)}</b></div><div class="sm mut">${line(`ใช้เดือนละ ${num(r.need)} × ${r.n} เดือน`, num(r.need * r.n))}${r.lump ? line('หักค่าชดเชยจากนายจ้าง', '−' + num(r.lump)) : ''}${r.sso ? line(`หักประกันสังคม ${Math.min(r.n, SSO.months)} เดือน`, '−' + num(r.sso * Math.min(r.n, SSO.months))) : ''}${r.have ? line('เก็บได้แล้ว', num(r.have)) : ''}</div>
+${r.gap ? '' : '<p class="in" style="margin-top:10px;font-weight:600">เงินสำรองถึงเป้าแล้ว</p>'}${r.target && (!g || g.target !== r.target) ? `<button class="btn ${g ? 'line' : ''}" style="margin-top:14px" data-act="safe-goal">${g ? 'อัปเดตเป้าเงินเก็บ' : 'สร้างเป้าเงินเก็บนี้'}</button>` : ''}</section>
+${r.gap ? `<h2 style="margin-top:28px">เก็บเดือนละเท่าไร</h2>${[...new Set([r.save, ...[12, 24, 36].map(m => Math.ceil(r.gap / m / 100) * 100)])].filter(x => x > 0).sort((a, b) => a - b).map(x => { const d = Math.floor((r.spare - x) / 30), t = Math.ceil(r.gap / x); return `<div class="tx"><span class="grow"><span class="n" style="display:block">เดือนละ ${num(x)}${x === r.save ? ' (แผนตอนนี้)' : ''}</span><span class="xs ${d < 0 ? 'over' : 'mut'}">${d < 0 ? 'เกินเงินที่เหลือหลังจ่ายบิล' : `เหลือใช้วันละ ${num(d)} บาท`}</span></span><span class="a">${t > 11 ? `${Math.floor(t / 12)} ปี${t % 12 ? ` ${t % 12} ด.` : ''}` : `${t} เดือน`}</span></div>`; }).join('')}` : ''}
+<h2 style="margin-top:28px">ตั้งค่าแผน</h2>${sel('n', 'อยากอยู่ได้กี่เดือน', [3, 6, 9, 12].map(x => [x, `${x} เดือน`]), r.n)}<div class="row" style="gap:8px;align-items:flex-start">${inp('live', 'ค่ากินใช้ต่อเดือน', r.live)}${inp('cut', 'บิลที่หยุดได้', r.cut)}</div>${sel('days', 'อายุงานที่นี่ (ค่าชดเชยตามกฎหมาย)', TENURE, r.c.days || 0)}${sel('sso', 'ประกันสังคมมาตรา 33', [[0, 'ไม่นับ'], [1, `มี นับเดือนละ ${num(Math.round(Math.min(S.plan.income, SSO.cap) * SSO.rate))}`]], r.c.sso || 0)}
+<p class="xs mut" style="margin-top:12px">บิลประจำเดือนละ ${num(r.all)} · ค่าชดเชยได้เมื่อถูกเลิกจ้างโดยไม่มีความผิด · ประกันสังคมกรณีถูกเลิกจ้าง 60% ของค่าจ้างไม่เกิน ${num(SSO.cap)} นานไม่เกิน 180 วัน ต้องขึ้นทะเบียนภายใน 30 วัน เป็นยอดประมาณ ตรวจสิทธิจริงกับนายจ้างและสำนักงานประกันสังคม</p>`, backTo('safe', 'home'));
   },
   ahead() {
     const rs = aheadRounds(), low = rs.filter(r => r.free < 0), line = (l, v) => `<div class="row between sm mut" style="margin-top:6px"><span>${l}</span><span>${v}</span></div>`;
@@ -671,6 +697,7 @@ const ACT = {
     V.payAmt = undefined; document.activeElement?.blur(); render(); toast(`บันทึกเงินเดือน ${num(a)} แล้ว`, [{ op: 'txdel', id: 'pay-' + d.v }]);
   },
   'pay-skip': d => { const old = { ...S.plan }; commit({ op: 'plan', plan: { ...old, skip: d.v } }); render(); toast('ข้ามเงินเดือนเดือนนี้แล้ว', [{ op: 'plan', plan: old }]); },
+  'safe-goal': () => { const g = S.goals.find(x => x.id === 'g-safe'), r = safePlan(); commit({ op: 'goal', row: { id: 'g-safe', name: g?.name || 'สำรองตกงาน', target: r.target, order: g?.order || S.goals.length + 1 } }); render(); toast(g ? 'อัปเดตเป้าแล้ว' : 'สร้างเป้าแล้ว ดูได้ที่หน้าเงินเก็บ'); },
   'dup-del': d => { const t = S.tx.find(x => x.id === d.id); commit({ op: 'txdel', id: t.id }); render(); toast('ลบอันที่ซ้ำแล้ว', [{ op: 'tx', row: t }]); },
   'dup-ok': d => { set('notdup', [...get('notdup', []), d.id].slice(-200)); render(); },
   theme: d => { set('theme', d.v); theme(); render(); },
@@ -762,7 +789,12 @@ document.addEventListener('input', e => {
   else if (k === 'goalName') V.goal.name = v;
   else if (k === 'goalTarget') V.goal.target = v;
 });
-document.addEventListener('change', e => { if (e.target.dataset.input?.startsWith('plan-')) { readPlan(); commit({ op: 'plan', plan: { ...S.plan } }); } const c = e.target.dataset.change; if (c === 'pay-of') {
+document.addEventListener('change', e => { if (e.target.dataset.input?.startsWith('plan-')) { readPlan(); commit({ op: 'plan', plan: { ...S.plan } }); } const c = e.target.dataset.change; if (c?.startsWith('safe-')) {
+    const k = c.slice(5), t = e.target.value.trim(), v = t === '' ? null : money(t), safe = { ...S.plan.safe };
+    if (v !== null && !(v >= 0)) { toast('ใส่ยอดเป็นตัวเลข'); return render(); }
+    if (v === null) delete safe[k]; else safe[k] = v;
+    commit({ op: 'plan', plan: { ...S.plan, safe } }); e.target.blur(); render();
+  } else if (c === 'pay-of') {
     const v = e.target.value.trim(), a = money(v), k = e.target.dataset.v, pays = { ...S.plan.pays };
     if (v && (a === null || Number.isNaN(a) || a < 0)) { toast('ใส่เงินเดือนเป็นตัวเลข'); return render(); }
     if (!v || a === S.plan.income) delete pays[k]; else pays[k] = a;

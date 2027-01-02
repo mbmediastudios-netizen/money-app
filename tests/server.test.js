@@ -260,4 +260,5 @@ test('เงินเดือนรายเดือน: เก็บเฉพ
   const s = makeServer(), key = s.key(), st = JSON.parse(JSON.stringify(s.post({ key, action: 'sync', ops: [{ op: 'plan', plan: { income: 30000, save: 2000, pays: { '2027-02': '28000', '2027-03': 0, x: 5, '2027-04': 'abc', '2027-05': -1, '2027-06': '' } } }] }).state));
   assert.deepEqual(st.plan, { income: 30000, save: 2000, pays: { '2027-02': 28000, '2027-03': 0 } });
   assert.equal(st.planV, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(s.post({ key, action: 'sync', ops: [{ op: 'plan', plan: { income: 1, save: 0, safe: { days: '180', live: 8000, cut: '', n: 6, sso: 0, x: 1 } } }] }).state.plan.safe)), { days: 180, live: 8000, n: 6, sso: 0 });
 });
