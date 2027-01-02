@@ -208,3 +208,36 @@ test('ยอดธนาคาร: เก็บเฉพาะค่าที่
   assert.deepEqual(go([{ op: 'bank', bank: { acc: { KBANK: { bal: 100.5, at: '2027-01-02 07:00' }, '<b>': { bal: 1, at: '2027-01-02 07:00' }, SCB: { bal: 'x', at: '' } }, pp: 'SCB' } }]), { acc: { KBANK: { bal: 100.5, at: '2027-01-02 07:00' } }, pp: '' });
   assert.deepEqual(go([{ op: 'bank', bank: { acc: {}, pp: '' } }]), { acc: {}, pp: '' });
 });
+
+test('แจ้งเตือนเงินเข้า: ยอด ชื่อ และข้อความที่ต้องไม่เก็บ', () => {
+  const { ctx } = makeServer();
+  [['เงินเข้า 1,500.00 บาท บัญชี xxx-x-x1111-x คงเหลือ 9,999.00 บาท', 1500], ['รับโอนจากบัญชี X1111 คงเหลือ 9,000.00 บ. จำนวน 250.50 บ.', 250.5], ['มีเงินเข้า 20 บาท', 20], ['You received THB 1,000.00', 1000],
+    ['02/01/70 07:15 บช X-1111 เงินเข้า 75.00 ใช้ได้ 1,234.56', 75], ['เงินเข้าบัญชี', null]].forEach(([t, v]) => { assert.equal(ctx.isMoneyIn(t), true, t); assert.equal(ctx.noticeAmount(t), v, t); });
+  ['รหัส OTP 123456 เงินเข้า 50 บาท', 'โอนเงินเข้าบัญชี นาย ก สำเร็จ 50.00 บาท', 'เงินออก 30.00 บาท', 'โปรโมชันบัตรเครดิต'].forEach(t => assert.equal(ctx.isMoneyIn(t), false, t));
+});
+
+test('แจ้งเตือนเงินเข้าไม่นับซ้ำกับสลิปโอนหาตัวเอง', () => {
+  const mk = () => { const s = makeServer(), key = s.key(); s.post({ key, action: 'sync', ops: [{ op: 'me', names: ['สมชาย ใจดี'] }] }); return [s, b => s.post({ key, ...b })]; };
+  const bkk = new Date(Date.now() + 7 * 36e5), hm = bkk.toISOString().slice(11, 16), mo = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'][bkk.getUTCMonth()];
+  const slip = (v, ref, bank = 'ธ.ไทยพาณิชย์') => `โอนเงินสำเร็จ\n${bkk.getUTCDate()} ${mo} ${(bkk.getUTCFullYear() + 543) % 100} ${hm} น.\nนาย สมชาย ใ\nธ.กสิกรไทย\nxxx-x-x1111-x\nนาย สมชาย ใจดี\n${bank}\nxxx-x-x2222-x\nจำนวน:\n${v} บาท\nเลขที่รายการ:\n${ref}`;
+  const note = (v, bank = 'SCB') => ({ action: 'notice', bank, text: `เงินเข้า ${v} บาท จาก นาย สมชาย ใจดี` });
+  // แจ้งเตือนมาก่อน ยืนยันไปแล้ว สลิปตามมา
+  let [s, go] = mk();
+  assert.equal(go(note('100.00')).result, 'added');
+  let q = go({ action: 'sync' }).state.slips[0];
+  assert.deepEqual([q.type, q.amount, q.bank, q.from], ['รับ', 100, '>SCB', 'นาย สมชาย ใจดี']);
+  go({ action: 'sync', ops: [{ op: 'tx', row: { id: 't-' + q.id, date: q.date, type: 'รับ', amount: 100, bank: '>SCB', name: q.from, src: 'จากสลิป' } }, { op: 'slip', id: q.id, status: 'ยืนยันแล้ว' }] });
+  go({ action: 'slip', text: slip('100.00', '017002010713BOR00001') });
+  let st = go({ action: 'sync' }).state;
+  assert.equal(st.tx.length, 0); assert.deepEqual(st.slips.map(x => x.type), ['ย้ายเงิน']);
+  // สลิปมาก่อน
+  [s, go] = mk();
+  go({ action: 'slip', text: slip('100.00', '017002010713BOR00002') });
+  assert.equal(go(note('100.00')).result, 'duplicate');
+  assert.equal(go(note('100.00', 'TTB')).result, 'added'); // คนละธนาคาร
+  assert.equal(go(note('101.00')).result, 'added');        // คนละยอด
+  assert.equal(go(note('5.00', 'XX')).error, 'bad_bank');
+  // ปรับตัวอ่านใหม่แล้วแจ้งเตือนต้องไม่เพี้ยน
+  s.props.PARSER = '1'; st = go({ action: 'sync' }).state;
+  assert.deepEqual(st.slips.filter(x => x.id.startsWith('n-')).map(x => [x.type, x.amount]), [['รับ', 100], ['รับ', 101]]);
+});

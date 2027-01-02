@@ -21,7 +21,7 @@ var LATER = { bank: 1 }; // คอลัมน์ที่เพิ่มที�
 var WAIT = 'รอตรวจ';
 var TZ = 'Asia/Bangkok';
 var START = '2027-01-01'; // ไม่เก็บสลิปก่อนวันนี้ (1 ม.ค. 2570)
-var PARSER = '7'; // เพิ่มเลขเมื่อปรับตัวอ่านสลิป แล้วสลิปที่รอตรวจจะถูกอ่านใหม่เอง
+var PARSER = '8'; // เพิ่มเลขเมื่อปรับตัวอ่านสลิป แล้วสลิปที่รอตรวจจะถูกอ่านใหม่เอง
 
 /* ---------- ตั้งค่าครั้งแรก ---------- */
 
@@ -59,6 +59,7 @@ function doPost(e) {
     var props = PropertiesService.getScriptProperties();
     if (props.getProperty('PARSER') !== PARSER) { reread_(); props.setProperty('PARSER', PARSER); }
     if (req.action === 'slip') return json_(addSlip_(String(req.text || '')));
+    if (req.action === 'notice') return json_(addNotice_(req.bank, String(req.text || '')));
     if (req.action === 'sync') {
       (req.ops || []).forEach(applyOp_);
       return json_({ ok: true, state: state_() });
@@ -221,7 +222,60 @@ function addSlip_(text) {
   classify_(s);
   s.at = now_(); s.text = text; s.status = WAIT;
   put_('slip', s, byId_(s.id));
+  // มีสลิปแล้ว แจ้งเตือนเงินเข้าของรายการเดียวกันไม่ต้องนับซ้ำ
+  var twin = read_('slip').filter(function (r) { return isNotice_(r) && r.status !== 'ข้าม' && sameMoney_(s, r); })[0];
+  if (twin) {
+    put_('slip', { status: 'ข้าม' }, byId_(twin.id));
+    if (read_('tx').some(byId_('t-' + twin.id))) put_('tx', { del: 'ใช่', at: now_() }, byId_('t-' + twin.id));
+  }
   return { ok: true, result: s.amount ? 'added' : 'added_no_amount' };
+}
+
+/* ---------- แจ้งเตือนเงินเข้าจากแอปธนาคาร ---------- */
+
+function isNotice_(r) { return /^n-/.test(r.id); }
+
+/** สลิป s กับแจ้งเตือน n เป็นเงินก้อนเดียวกันไหม: เข้าธนาคารเดียวกัน ยอดเท่ากัน ห่างไม่เกิน 5 นาที */
+function sameMoney_(s, n) {
+  if (s.type !== 'รับ' && s.type !== 'ย้ายเงิน' || !s.amount || s.amount !== n.amount || !s.date || !n.date) return false;
+  var to = String(s.bank || '').split('>')[1] || '', t = function (d) { return +Utilities.parseDate(d, TZ, 'yyyy-MM-dd HH:mm'); };
+  return (!to || to === 'PROMPTPAY' || to === String(n.bank).slice(1)) && Math.abs(t(s.date) - t(n.date)) <= 300000;
+}
+
+/** รับเฉพาะข้อความเงินเข้า ข้อความอื่นรวมถึงรหัส OTP ไม่ถูกเก็บ */
+function addNotice_(bank, text) {
+  bank = String(bank || '').trim().toUpperCase(); text = text.trim();
+  if (!BANKS.some(function (b) { return b[0] === bank; })) return { ok: false, error: 'bad_bank' };
+  if (!text) return { ok: true, result: 'empty' };
+  if (!isMoneyIn(text)) return { ok: true, result: 'ignored' };
+  var at = now_(), from = /จาก\s*((?:นางสาว|นาย|นาง|น\.\s?ส\.|บจก\.?|บมจ\.?|บริษัท|หจก\.?)\s*[^\d,\n]{2,40}?)(?=\s*(?:$|[\d,\n]|เข้า|จำนวน|ผ่าน|บัญชี|เมื่อ|วันที่))/.exec(text);
+  var s = { id: 'n-' + bank + '-' + Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, at + text, Utilities.Charset.UTF_8).slice(0, 10).map(function (b) { return ((b + 256) % 256).toString(16).replace(/^(.)$/, '0$1'); }).join(''),
+    at: at, date: at, type: 'รับ', amount: noticeAmount(text), from: from ? from[1].trim() : 'เงินเข้า', to: '', cat: '', ref: '', text: text, status: WAIT, bank: '>' + bank };
+  var rows = read_('slip');
+  if (rows.some(byId_(s.id))) return { ok: true, result: 'duplicate' };
+  if (rows.some(function (r) { return !isNotice_(r) && r.status !== 'ข้าม' && sameMoney_(r, s); })) return { ok: true, result: 'duplicate' };
+  put_('slip', s, byId_(s.id));
+  return { ok: true, result: s.amount ? 'added' : 'added_no_amount' };
+}
+
+function isMoneyIn(text) {
+  if (/\botp\b|รหัส\s*(ผ่าน|ลับ|ยืนยัน|อ้างอิง\s*otp)|password/i.test(text)) return false;
+  // "โอนเงินเข้าบัญชี ... สำเร็จ" คือเงินที่เราโอนออก
+  return /เงินเข้า|รับโอน|โอนเข้า|ได้รับเงิน|รับเงิน|ฝากเงิน|received|deposit|incoming|credited/i.test(text.replace(/โอนเงินเข้า|โอนเข้าบัญชี\S*\s.*สำเร็จ/g, ''));
+}
+
+/** ยอดเงินในแจ้งเตือน ข้ามยอดคงเหลือ */
+function noticeAmount(text) {
+  var n = '(\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)', found = null;
+  [n + '\\s*(?:บาท|บ\\.|บ(?![ก-๙])|THB|baht)', '(?:฿|THB|\\+)\\s*' + n, '(?:^|[^\\d.,:/-])(\\d{1,3}(?:,\\d{3})+\\.\\d{2}|\\d+\\.\\d{2})(?![\\d.])'].some(function (p) {
+    var re = new RegExp(p, 'gi'), m;
+    while ((m = re.exec(text))) {
+      var v = Number(m[1].replace(/,/g, ''));
+      if (v && !/(คงเหลือ|ใช้ได้|balance|avail\w*)[^\d]{0,20}$/i.test(text.slice(0, m.index + m[0].indexOf(m[1])))) { found = v; return true; }
+    }
+    return false;
+  });
+  return found;
 }
 
 function classify_(s) {
@@ -253,6 +307,7 @@ function reread_() {
   var banks = {};
   read_('slip').forEach(function (r) {
     if (!r.id || !r.text) return;
+    if (isNotice_(r)) { if (r.status === WAIT) put_('slip', { amount: noticeAmount(r.text) }, byId_(r.id)); return; }
     var s = parseSlip(r.text, new Date());
     classify_(s);
     if (r.status !== WAIT) { if (s.bank && r.bank !== s.bank) put_('slip', { bank: s.bank }, byId_(r.id)); banks['t-' + r.id] = { was: r.bank, is: s.bank }; return; }
