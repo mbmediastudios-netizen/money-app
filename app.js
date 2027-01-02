@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.45';
+const VERSION = '1.46';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -439,6 +439,16 @@ function debtTry() {
   const d = debts().find(x => x.id === V.debt), x = money(V.dx || '');
   return d && x > 0 ? `<p class="in" style="margin-top:10px;font-weight:600">${debtMore(d, debtNow(d).left, x)}</p>` : '';
 }
+/** การ์ดหนี้สินบนหน้าแรก แถบ = จ่ายเงินต้นไปแล้ว (บัตร = วงเงินที่ใช้) */
+function debtCard() {
+  const xs = debts(); if (!xs.length) return debtLink();
+  const it = instLeft(), row = (name, sub, v, pc) => `<span style="display:block;margin-top:14px"><span class="row between"><span>${name}</span><b style="font-weight:600">${num(v)}</b></span>${pc === null ? '' : `<span class="meter" style="display:block;height:8px;border-radius:4px;margin-top:6px"><i style="width:${Math.min(100, pc)}%"></i></span>`}<span class="xs mut" style="display:block;margin-top:5px">${sub}</span></span>`;
+  const list = xs.map(d => {
+    const { left } = debtNow(d), r = debtRun(d, left), card = d.kind === 'card', used = round(left + it), pc = d.full ? Math.round((card ? used : Math.max(0, d.full - left)) / d.full * 100) : null;
+    return { left, h: row(esc(d.name), card ? (d.full ? `ใช้วงเงิน ${pc}% · ${used > d.full ? 'เกินวงเงิน' : 'เหลือ'} ${num(d.full - used)}` : 'ยอดที่ต้องจ่าย') : `${pc === null ? '' : `จ่ายแล้ว ${pc}% · `}${!left ? 'หมดแล้ว' : r ? `อีก ${r.n} งวด หมดราว ${debtEnd(r.n)}` : 'ผ่อนไม่พอดอกเบี้ย'}`, left, pc) };
+  });
+  return `<button class="card bankcard" data-go="debts"><span class="row between"><span style="font-weight:600">หนี้สิน</span><b style="font-size:20px;font-weight:600">${num(round(list.reduce((a, x) => a + x.left, it)))}</b></span>${list.map(x => x.h).join('')}${it ? row('ของที่ผ่อนผ่านบัตร', `${instOpen().length} รายการ · บิลหน้า ${num(instPay(nextCard()))}`, it, null) : ''}</button>`;
+}
 const debtLink = () => { const xs = debts(); return `<button class="set" style="border-bottom:1px solid var(--line)" data-go="debts"><span class="grow">หนี้สิน<small>${xs.length ? `คงเหลือรวม ${num(xs.reduce((a, d) => a + debtNow(d).left, instLeft()))}` : 'เหลือเท่าไร อีกกี่งวด โปะแล้วดอกลดเท่าไร'}</small></span>${svg(I.next, 18, 2)}</button>`; };
 
 /* ยอดแต่ละธนาคาร = ยอดจริงที่ตั้งไว้ + เงินเข้า − เงินออก หลังเวลาที่ตั้ง */
@@ -722,7 +732,7 @@ const PAGES = {
 <div class="bar" role="img" aria-label="รายรับ ${num(t.inn)} ใช้ไป ${num(t.out)} ${t.save < 0 ? 'ถอนเงินเก็บ' : 'เก็บ'} ${num(t.save)}">${base ? seg(t.out, 'spend') + seg(t.save, 'main') + seg(Math.max(t.left, 0), 'rest') : ''}</div>
 <div class="three"><button data-go="income"><span class="xs mut">รายรับ ${svg(I.next, 12, 2.4)}</span><b>${num(t.inn)}</b></button><div><span class="xs over">ใช้ไป</span><b>${num(t.out)}</b></div><div><span class="xs">${t.save < 0 ? 'ถอนเงินเก็บ' : 'เก็บ'}</span><b>${num(t.save)}</b></div></div>
 ${S.slips.length ? `<button class="banner" data-go="slips">${svg(I.slip)}<span class="grow">สลิปรอตรวจ ${S.slips.length} ใบ</span><span>ตรวจเลย</span></button>` : ''}${notice()}
-${payCard()}${dupCard()}${lostCard() || nearCard() || minusCard()}${autoCard()}${V.month === curMonth() ? askCard(1) : ''}${dueCard()}${dayCard()}${bankCard()}${billCard()}${S.plan?.income ? aheadLink() + safeLink() : ''}${cardLink()}${debtLink()}
+${payCard()}${dupCard()}${lostCard() || nearCard() || minusCard()}${autoCard()}${V.month === curMonth() ? askCard(1) : ''}${dueCard()}${dayCard()}${bankCard()}${billCard()}${debts().length ? debtCard() : ''}${S.plan?.income ? aheadLink() + safeLink() : ''}${cardLink()}${debts().length ? '' : debtLink()}
 <div class="row between" style="margin-top:16px"><h2>ล่าสุด</h2>${rows.length ? '<button class="plain" data-go="list">ดูทั้งหมด</button>' : ''}</div>
 ${rows.map(r => txRow(r, true)).join('') || '<p class="empty">ยังไม่มีรายการในเดือนนี้ แตะปุ่ม + เพื่อจดรายการแรก</p>'}`);
   },
