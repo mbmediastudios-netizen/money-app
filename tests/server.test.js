@@ -255,3 +255,9 @@ test('เงินเดือนประจำ: เก็บค่าถูก
   assert.equal(go({ action: 'notice', bank: 'KBANK', text: 'เงินเข้า 30,000.00 บาท' }).result, 'duplicate');
   assert.equal(go({ action: 'notice', bank: 'KBANK', text: 'เงินเข้า 500.00 บาท' }).result, 'added');
 });
+
+test('เงินเดือนรายเดือน: เก็บเฉพาะเดือนและยอดที่ถูกต้อง', () => {
+  const s = makeServer(), key = s.key(), st = JSON.parse(JSON.stringify(s.post({ key, action: 'sync', ops: [{ op: 'plan', plan: { income: 30000, save: 2000, pays: { '2027-02': '28000', '2027-03': 0, x: 5, '2027-04': 'abc', '2027-05': -1, '2027-06': '' } } }] }).state));
+  assert.deepEqual(st.plan, { income: 30000, save: 2000, pays: { '2027-02': 28000, '2027-03': 0 } });
+  assert.equal(st.planV, 2);
+});

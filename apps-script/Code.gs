@@ -193,6 +193,10 @@ function planClean_(p) {
   if (d >= 1 && d <= 31) r.day = d;
   if (/^[A-Z]{2,9}$/.test(p.bank || '')) r.bank = p.bank;
   ['from', 'skip'].forEach(function (k) { if (/^\d{4}-\d\d$/.test(p[k] || '')) r[k] = p[k]; });
+  // เงินเดือนเฉพาะเดือนที่ต่างจากปกติ { '2027-02': 58000 }
+  Object.keys(p.pays || {}).sort().slice(-24).forEach(function (k) {
+    if (/^\d{4}-\d\d$/.test(k) && p.pays[k] !== '' && isFinite(p.pays[k]) && Number(p.pays[k]) >= 0) (r.pays = r.pays || {})[k] = Number(p.pays[k]);
+  });
   return r;
 }
 
@@ -210,6 +214,7 @@ function state_() {
     goals: clean(read_('goal').filter(function (r) { return r.id && !r.closed; }), ['closed']),
     cats: clean(read_('cat').filter(function (r) { return r.name; }), []),
     fixed: clean(read_('fixed').filter(function (r) { return r.id && !r.closed; }), ['closed']),
+    planV: 2, // บอกแอปว่าเก็บเงินเดือนรายเดือนได้
     bank: JSON.parse(PropertiesService.getScriptProperties().getProperty('BANK') || 'null'), // null = ยังไม่เคยตั้ง
     plan: JSON.parse(PropertiesService.getScriptProperties().getProperty('PLAN') || '{}'),
     me: me_()
