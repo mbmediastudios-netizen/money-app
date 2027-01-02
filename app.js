@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.16';
+const VERSION = '1.17';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -141,21 +141,22 @@ const goalsSorted = () => S.goals.slice().sort((a, b) => (a.order ?? 99) - (b.or
 
 const fixedSorted = () => S.fixed.slice().sort((a, b) => (a.day || 99) - (b.day || 99) || (a.order ?? 99) - (b.order ?? 99));
 const plainName = x => String(x || '').toLowerCase().replace(/[\s.,()\-_/]/g, '');
-function pays(f, t) {
+/** คะแนนว่ารายจ่าย t คือบิล f แค่ไหน: 4 ผูกไว้ตรง ๆ, 3 ชื่อตรง, 2 รู้จากประเภทบิล, 1 ชื่อคล้ายและยอดใกล้กัน, 0 ไม่ใช่ */
+function billScore(f, t) {
+  if (/^bill:/.test(t.note || '')) return t.note === 'bill:' + f.id ? 4 : 0;
   const b = plainName(t.name), a = plainName(f.slip), n = plainName(f.name);
-  if (!b) return false;
-  if (a.length > 2 && b.includes(a)) return true;
-  if (n.length > 2 && (b.includes(n) || (b.length > 3 && n.includes(b)))) return true;
-  return (/ค่าไฟ/.test(n) && /การไฟฟ้า/.test(b)) || (/ค่าน้ำ/.test(n) && /การประปา/.test(b));
+  if (!b) return 0;
+  if (b === n || (a.length > 2 && b.includes(a))) return 3;
+  if ((/ไฟ(?!เบอร์)/.test(n) && /การไฟฟ้า/.test(b)) || (/น้ำ(?!มัน)/.test(n) && /การประปา/.test(b))) return 2;
+  const near = Math.abs(t.amount - f.amount) <= f.amount * .4;
+  return near && n.length > 2 && (b.includes(n) || (b.length > 3 && n.includes(b))) ? 1 : 0;
 }
-/** จับคู่รายการประจำกับรายจ่ายจริงของเดือน หนึ่งรายจ่ายนับให้บิลเดียว */
+/** จับคู่รายการประจำกับรายจ่ายจริงของเดือน หนึ่งรายจ่ายนับให้บิลเดียว คู่ที่มั่นใจที่สุดได้ก่อน */
 function fixedStatus(m) {
-  const used = new Set(), tx = inMonth(m).filter(t => t.type === 'จ่าย');
-  const rows = fixedSorted().map(f => {
-    const hit = tx.filter(t => !used.has(t.id) && pays(f, t)).sort((a, b) => Math.abs(a.amount - f.amount) - Math.abs(b.amount - f.amount))[0];
-    if (hit) used.add(hit.id);
-    return { f, hit };
-  });
+  const fs = fixedSorted(), hits = new Map(), used = new Set();
+  inMonth(m).filter(t => t.type === 'จ่าย').flatMap(t => fs.map(f => ({ f, t, s: billScore(f, t), d: Math.abs(t.amount - f.amount) }))).filter(x => x.s)
+    .sort((a, b) => b.s - a.s || a.d - b.d).forEach(({ f, t }) => { if (!hits.has(f.id) && !used.has(t.id)) { hits.set(f.id, t); used.add(t.id); } });
+  const rows = fs.map(f => ({ f, hit: hits.get(f.id) }));
   const total = round(rows.reduce((a, x) => a + (x.f.amount || 0), 0)), left = round(rows.filter(x => !x.hit).reduce((a, x) => a + (x.f.amount || 0), 0));
   return { rows, total, left, paid: rows.filter(x => x.hit).length };
 }
@@ -591,7 +592,7 @@ const ACT = {
     if (t && confirm(`มีรายจ่าย ${t.name} ${num(t.amount)} วันที่ ${shortDate(t.date)} อยู่แล้ว ใช่บิล${f.name}ไหม`)) {
       commit({ op: 'fixed', row: { ...f, slip: t.name } }); render(); return toast(`ผูกกับบิล${f.name}แล้ว ครั้งหน้าจะติ๊กให้เอง`);
     }
-    openDraft({ type: 'จ่าย', name: f.name, cat: f.cat, v: String(f.amount), bill: true }); toast('ถ้ามีสลิป รอให้เข้าเองได้ จะได้ไม่ซ้ำ');
+    openDraft({ type: 'จ่าย', name: f.name, cat: f.cat, v: String(f.amount), bill: true, note: 'bill:' + f.id }); toast('ถ้ามีสลิป รอให้เข้าเองได้ จะได้ไม่ซ้ำ');
   },
   'bank-all': () => { V.allBanks = true; render(); },
   'bank-edit': d => { V.bk = { id: d.v, bal: '' }; go('bankEdit'); },
