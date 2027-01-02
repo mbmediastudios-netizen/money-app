@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.11';
+const VERSION = '1.12';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -103,6 +103,7 @@ async function pull(quiet) {
   } else sync.error = errText(r);
   if (canDraw() && JSON.stringify(S) + sync.error + queue.length !== before) render();
   spin();
+  if (r.ok) autoPay();
   if (r.ok && (queue.length || sync.again)) pull();
 }
 /* อัปเดตเองระหว่างเปิดแอป: ถี่ช่วง 3 นาทีแรกเพราะสลิปทยอยเข้าตอนชาร์จ */
@@ -159,7 +160,7 @@ function fixedStatus(m) {
   return { rows, total, left, paid: rows.filter(x => x.hit).length };
 }
 // อ่านจากช่องที่พิมพ์อยู่เสมอ เพราะการซิงก์อาจเพิ่งทับค่าเดิม
-function readPlan() { const f = k => { const n = money($(`[data-input=plan-${k}]`).value); return n > 0 ? n : 0; }; S.plan = { income: f('income'), save: f('save') }; }
+function readPlan() { const f = k => { const n = money($(`[data-input=plan-${k}]`).value); return n > 0 ? n : 0; }; S.plan = { ...S.plan, income: f('income'), save: f('save') }; }
 function planResult() {
   const { total } = fixedStatus(thisMonth()), p = S.plan || {}, rest = round((p.income || 0) - total - (p.save || 0)), days = new Date(+thisMonth().slice(0, 4), +thisMonth().slice(5), 0).getDate();
   if (!p.income) return '<p class="sm mut" style="margin-top:12px">ใส่รายได้ต่อเดือน เพื่อดูว่าใช้ได้วันละเท่าไร</p>';
@@ -191,6 +192,30 @@ function dayBudget() {
   const all = inMonth(m).filter(t => t.type === 'จ่าย' && !skip.has(t.id) && t.date.slice(0, 10) <= day), add = xs => round(xs.reduce((a, t) => a + t.amount, 0));
   const limit = Math.floor(rest / days), used = add(all.filter(t => t.date.startsWith(day)));
   return { limit, used, over: round(used - limit), ahead, next: ahead ? Math.floor((rest - add(all)) / ahead) : 0 };
+}
+const monthDays = m => new Date(+m.slice(0, 4), +m.slice(5), 0).getDate();
+const payDate = m => `${m}-${p2(Math.min(S.plan.day, monthDays(m)))} 06:00`;
+/** เงินเดือนประจำ: ถึงวันแล้วเพิ่มรายรับให้เองเดือนละครั้ง ถ้ายังไม่มีเงินเดือนของเดือนนั้น */
+function autoPay() {
+  const p = S.plan || {};
+  if (!(p.income > 0) || !p.day) return;
+  [prevMonth(thisMonth()), thisMonth()].forEach(m => {
+    if (m < (p.from || thisMonth()) || p.skip === m || now() < payDate(m)) return;
+    if (S.tx.some(t => t.id === 'pay-' + m || (t.type === 'รับ' && t.date.startsWith(m) && (t.cat === 'เงินเดือน' || t.amount === p.income)))) return;
+    if (S.slips.some(s => s.type === 'รับ' && s.amount === p.income)) return; // รอยืนยันจากแจ้งเตือนอยู่แล้ว
+    const cs = catsOf('รับ').map(c => c.name);
+    commit({ op: 'tx', row: { id: 'pay-' + m, date: payDate(m), type: 'รับ', amount: p.income, cat: cs.includes('เงินเดือน') ? 'เงินเดือน' : cs[0] || '', name: 'เงินเดือน', goal: '', src: 'เพิ่มให้เอง', ref: '', note: '', bank: p.bank ? '>' + p.bank : '' } });
+    if (canDraw()) render();
+    toast(`เพิ่มเงินเดือน ${num(p.income)} แล้ว`, [{ op: 'txdel', id: 'pay-' + m }, { op: 'plan', plan: { ...p, skip: m } }]);
+  });
+}
+/** เงินในธนาคารเทียบกับบิลเดือนนี้ที่ยังไม่จ่าย */
+function billCheck() {
+  const m = thisMonth(), st = fixedStatus(m), p = S.plan || {};
+  if (!accs().length || !st.rows.length) return null;
+  const due = st.rows.filter(x => !x.hit), coming = p.income > 0 && p.day && p.skip !== m && now() < payDate(m) && !S.tx.some(t => t.type === 'รับ' && t.date.startsWith(m) && (t.cat === 'เงินเดือน' || t.amount === p.income)) ? p.income : 0;
+  const before = coming ? round(due.filter(x => x.f.day && x.f.day < p.day).reduce((a, x) => a + x.f.amount, 0)) : 0;
+  return { bank: bankSum(), left: st.left, n: due.length, rest: round(bankSum() - st.left), coming, before, undated: due.filter(x => !x.f.day).length };
 }
 const dayWarn = () => { const b = dayBudget(); return b && b.over > 0 ? ` วันนี้เกินงบ ${num(b.over)} บาท` : ''; };
 
@@ -236,6 +261,13 @@ function dayCard() {
   const near = b.over <= 0 && b.used >= b.limit * .8, pc = Math.min(100, Math.round(b.used / b.limit * 100));
   return `<button class="card bankcard" data-go="fixed"><span class="row between"><span style="font-weight:600">ใช้วันนี้</span><span><b class="${b.over > 0 ? 'over' : ''}" style="font-size:20px;font-weight:600">${num(b.used)}</b> <span class="sm mut">จาก ${num(b.limit)}</span></span></span><span class="meter" style="display:block;height:10px"><i style="width:${pc}%;${b.over > 0 || near ? 'background:var(--spend)' : ''}"></i></span><span class="sm ${b.over > 0 ? 'over' : 'mut'}" style="display:block;margin-top:8px;font-weight:${b.over > 0 ? 600 : 400}">${b.over > 0 ? `เกินงบวันนี้ ${num(b.over)} บาท` : near ? `ใกล้ครบงบแล้ว เหลือ ${num(b.over)} บาท` : `วันนี้ใช้ได้อีก ${num(b.over)} บาท`}</span>${b.ahead && b.over > 0 ? `<span class="xs mut" style="display:block;margin-top:2px">${b.next > 0 ? `จากพรุ่งนี้ใช้ได้เฉลี่ยวันละ ${num(b.next)} บาท` : 'เงินใช้ของเดือนนี้หมดแล้ว'}</span>` : ''}</button>`;
 }
+function billCard() {
+  const b = V.month === thisMonth() && billCheck();
+  if (!b) return '';
+  const row = (l, v, c = '') => `<span class="row between ${c}" style="margin-top:6px"><span>${l}</span><span>${v}</span></span>`, pay = S.plan.day;
+  if (!b.n) return `<button class="card bankcard" data-go="fixed"><span class="row between"><span style="font-weight:600">บิลเดือนนี้</span><span class="in" style="font-weight:600">จ่ายครบแล้ว</span></span></button>`;
+  return `<button class="card bankcard" data-go="fixed"><span class="row between"><span style="font-weight:600">${b.rest < 0 ? 'เงินไม่พอจ่ายบิล' : 'เงินพอจ่ายบิล'}</span><b class="${b.rest < 0 ? 'over' : 'in'}" style="font-size:20px;font-weight:600">${b.rest < 0 ? 'ขาด' : 'เหลือ'} ${num(b.rest)}</b></span>${row(`บิลที่ยังไม่จ่าย ${b.n} รายการ`, num(b.left), 'sm mut')}${b.coming ? row(`หลังเงินเดือนเข้าวันที่ ${pay}`, `${b.rest + b.coming < 0 ? 'ขาด' : 'เหลือ'} ${num(b.rest + b.coming)}`, 'sm') : ''}${b.before ? row(`ต้องจ่ายก่อนวันที่ ${pay}`, num(b.before), `sm ${b.before > b.bank ? 'over' : 'mut'}`) : ''}${b.coming && b.undated ? `<span class="xs mut" style="display:block;margin-top:6px">บิล ${b.undated} รายการยังไม่ได้ใส่วันที่จ่าย</span>` : ''}</button>`;
+}
 function bankCard() {
   const bs = accs();
   if (!bs.length) return `<button class="set" style="margin-top:18px;border-bottom:1px solid var(--line)" data-go="banks"><span class="grow">ดูยอดเงินแต่ละธนาคาร<small>ใส่ยอดครั้งแรก แล้วระบบบวกลบให้จากสลิป</small></span>${svg(I.next, 18, 2)}</button>`;
@@ -259,7 +291,7 @@ const PAGES = {
 <div class="bar" role="img" aria-label="รายรับ ${num(t.inn)} ใช้ไป ${num(t.out)} เก็บ ${num(t.save)}">${base ? seg(t.out, 'spend') + seg(t.save, 'main') + seg(Math.max(t.left, 0), 'rest') : ''}</div>
 <div class="three"><div><span class="xs mut">รายรับ</span><b>${num(t.inn)}</b></div><div><span class="xs over">ใช้ไป</span><b>${num(t.out)}</b></div><div><span class="xs">เก็บ</span><b>${t.save < 0 ? '−' : ''}${num(t.save)}</b></div></div>
 ${S.slips.length ? `<button class="banner" data-go="slips">${svg(I.slip)}<span class="grow">สลิปรอตรวจ ${S.slips.length} ใบ</span><span>ตรวจเลย</span></button>` : ''}${notice()}
-${dayCard()}${bankCard()}
+${dayCard()}${bankCard()}${billCard()}
 <div class="row between" style="margin-top:16px"><h2>ล่าสุด</h2>${rows.length ? '<button class="plain" data-go="list">ดูทั้งหมด</button>' : ''}</div>
 ${rows.map(r => txRow(r, true)).join('') || '<p class="empty">ยังไม่มีรายการในเดือนนี้ แตะปุ่ม + เพื่อจดรายการแรก</p>'}`);
   },
@@ -321,7 +353,8 @@ ${st.rows.length ? `<div class="meter" role="img" aria-label="จ่ายแล
 <div class="row" style="gap:8px;margin-top:12px"><input class="input grow" id="fq-name" maxlength="60" aria-label="หัวข้อรายจ่าย" placeholder="หัวข้อ เช่น ให้พ่อ" enterkeyhint="next"><input class="input" id="fq-amount" style="width:104px" inputmode="decimal" aria-label="จำนวนเงิน" placeholder="3000"><button class="btn" style="width:72px;padding:8px" data-act="fixed-add">เพิ่ม</button></div>
 <p class="xs mut" style="margin-top:8px">แตะที่รายการเพื่อใส่วันที่จ่าย หมวด หรือชื่อในสลิป</p>
 <h2 style="margin-top:32px">คำนวณเงินใช้ต่อวัน</h2><div class="row" style="gap:8px;align-items:flex-start"><label class="field grow"><span>รายได้ต่อเดือน</span><input class="input" inputmode="decimal" data-input="plan-income" value="${p.income || ''}" placeholder="เช่น 30000"></label><label class="field grow"><span>อยากเก็บต่อเดือน</span><input class="input" inputmode="decimal" data-input="plan-save" value="${p.save || ''}" placeholder="0"></label></div>
-<div id="plan" aria-live="polite">${planResult()}</div>`, 'summary');
+<div id="plan" aria-live="polite">${planResult()}</div>
+<h2 style="margin-top:32px">เงินเดือนประจำ</h2>${p.income ? `<div class="row" style="gap:8px;align-items:flex-start"><label class="field grow"><span>เข้าทุกวันที่</span><select class="input" data-change="pay-day"><option value="">ไม่ต้องเพิ่มให้</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${p.day === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label><label class="field grow"><span>เข้าธนาคาร</span><select class="input" data-change="pay-bank"><option value="">ไม่ระบุ</option>${accs().map(b => `<option value="${b}" ${p.bank === b ? 'selected' : ''}>${BANKS[b][1]}</option>`).join('')}</select></label></div><p class="xs mut" style="margin-top:8px">${p.day ? `ทุกวันที่ ${p.day} แอปจะเพิ่มรายรับ ${num(p.income)} ให้เองเมื่อเปิดแอป เดือนที่ไม่มีวันนั้นจะใช้วันสุดท้ายของเดือน` : 'เลือกวันที่ แล้วแอปจะเพิ่มรายรับให้เองทุกเดือน'}</p>` : '<p class="sm mut" style="margin-top:6px">ใส่รายได้ต่อเดือนด้านบนก่อน</p>'}`, backTo('fixed', 'summary'));
   },
   banks() {
     const bs = accs(), self = selfPaid(), rest = Object.keys(BANKS).filter(b => !BANKS[b][3] && !S.bank.acc[b]), first = ['KBANK', 'SCB', 'TTB', 'KTB', 'BBL', 'BAY', 'GSB'].filter(b => rest.includes(b));
@@ -496,7 +529,7 @@ const ACT = {
     V.draft.v = v; $('#amount').innerHTML = big(draftAmount());
   },
   save: saveDraft,
-  delete: () => { const t = S.tx.find(x => x.id === V.draft.id), from = V.draft.from; commit({ op: 'txdel', id: t.id }); go(from); toast('ลบแล้ว', [{ op: 'tx', row: t }]); },
+  delete: () => { const t = S.tx.find(x => x.id === V.draft.id), from = V.draft.from; commit({ op: 'txdel', id: t.id }, ...(/^pay-/.test(t.id) ? [{ op: 'plan', plan: { ...S.plan, skip: t.id.slice(4) } }] : [])); go(from); toast('ลบแล้ว', [{ op: 'tx', row: t }]); },
   undo: () => { const u = $('#toast').undo; $('#toast').className = ''; if (u) { commit(...u); render(); } },
   filter: d => { V.f = d.v; render(); },
   refresh: () => pull(),
@@ -639,7 +672,7 @@ document.addEventListener('input', e => {
   else if (k === 'goalName') V.goal.name = v;
   else if (k === 'goalTarget') V.goal.target = v;
 });
-document.addEventListener('change', e => { if (e.target.dataset.input?.startsWith('plan-')) { readPlan(); commit({ op: 'plan', plan: { ...S.plan } }); } const c = e.target.dataset.change; if (c === 'bank-pp') { commit({ op: 'bank', bank: { ...S.bank, pp: e.target.value } }); e.target.blur(); render(); } else if (c === 'bank-from' || c === 'bank-to') { const p = String(V.draft.bank || '').split('>'); p[c === 'bank-to' ? 1 : 0] = e.target.value; V.draft.bank = (p[0] || '') + (p[1] ? '>' + p[1] : ''); } if (e.target.dataset.change === 'month') { V.month = e.target.value; render(); } });
+document.addEventListener('change', e => { if (e.target.dataset.input?.startsWith('plan-')) { readPlan(); commit({ op: 'plan', plan: { ...S.plan } }); } const c = e.target.dataset.change; if (c === 'pay-day' || c === 'pay-bank') { const v = e.target.value, p = { ...S.plan }; if (c === 'pay-bank') p.bank = v; else { p.day = Number(v) || 0; p.from = p.from || thisMonth(); } const paid = S.tx.find(t => t.id === 'pay-' + thisMonth()); commit({ op: 'plan', plan: p }, ...(c === 'pay-bank' && paid ? [{ op: 'tx', row: { ...paid, bank: v ? '>' + v : '' } }] : [])); e.target.blur(); render(); autoPay(); } if (c === 'bank-pp') { commit({ op: 'bank', bank: { ...S.bank, pp: e.target.value } }); e.target.blur(); render(); } else if (c === 'bank-from' || c === 'bank-to') { const p = String(V.draft.bank || '').split('>'); p[c === 'bank-to' ? 1 : 0] = e.target.value; V.draft.bank = (p[0] || '') + (p[1] ? '>' + p[1] : ''); } if (e.target.dataset.change === 'month') { V.month = e.target.value; render(); } });
 document.addEventListener('keydown', e => {
   if (e.key !== 'Enter' || e.isComposing) return;
   if (e.target.id === 'fq-name') $('#fq-amount').focus(); else if (e.target.id === 'fq-amount') ACT['fixed-add']();
