@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.5';
+const VERSION = '1.6';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -9,7 +9,7 @@ const set = (k, v) => { try { localStorage.setItem(P + k, JSON.stringify(v)); re
 const del = k => { try { localStorage.removeItem(P + k); } catch {} };
 
 const CATS = { 'จ่าย': ['อาหาร', 'เดินทาง', 'ที่พัก', 'ของใช้', 'ช้อปปิ้ง', 'บิลค่าน้ำไฟ', 'สุขภาพ', 'บันเทิง', 'อื่น ๆ'], 'รับ': ['เงินเดือน', 'ฟรีแลนซ์', 'ขายของ', 'โบนัส', 'อื่น ๆ'] };
-const blank = () => ({ tx: [], slips: [], goals: [], me: [], fixed: [], plan: {}, cats: Object.entries(CATS).flatMap(([type, xs]) => xs.map((name, i) => ({ type, name, budget: null, order: i + 1 }))) });
+const blank = () => ({ tx: [], slips: [], goals: [], me: [], fixed: [], plan: {}, bank: { acc: {}, pp: '' }, cats: Object.entries(CATS).flatMap(([type, xs]) => xs.map((name, i) => ({ type, name, budget: null, order: i + 1 }))) });
 
 let S = { ...blank(), ...get('cache', {}) };
 let queue = get('queue', []);
@@ -50,6 +50,7 @@ function apply(s, o) {
   else if (o.op === 'fixed') put(s.fixed, r, x => x.id === r.id);
   else if (o.op === 'fixeddel') s.fixed = s.fixed.filter(x => x.id !== o.id);
   else if (o.op === 'plan') s.plan = o.plan;
+  else if (o.op === 'bank') s.bank = o.bank;
   else if (o.op === 'me') s.me = o.names;
 }
 function commit(...ops) {
@@ -69,7 +70,7 @@ async function call(url, body) {
 }
 const ERR = { bad_key: 'รหัสเชื่อมต่อไม่ถูกต้อง', busy: 'ชีตกำลังถูกใช้งาน ลองใหม่อีกครั้ง', not_app: 'ลิงก์ตัวกลางยังเปิดไม่ถูกแบบ ตอน Deploy ต้องเลือก Who has access เป็น Anyone', offline: 'ต่อเน็ตไม่ได้ รายการรอส่งอยู่ในเครื่อง' };
 const errText = r => ERR[r.error] || r.message || 'เชื่อมต่อไม่สำเร็จ ลองใหม่อีกครั้ง';
-const LIVE = ['home', 'slips', 'list', 'savings', 'summary', 'settings', 'fixed'];
+const LIVE = ['home', 'slips', 'list', 'savings', 'summary', 'settings', 'fixed', 'banks'];
 // ไม่วาดทับหน้าที่กำลังพิมพ์อยู่
 const canDraw = () => !locked && LIVE.includes(V.page) && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName);
 // แสดงสถานะเฉพาะตอนเปิดแอปหรือสั่งเอง รอบที่เช็กเบื้องหลังทำเงียบ ๆ
@@ -93,7 +94,10 @@ async function pull(quiet) {
   if (get('url', '') !== url || get('key', '') !== key) return;
   if (r.ok) {
     queue = queue.slice(ops.length);
-    S = { ...blank(), ...r.state };
+    const mine = S.bank, theirs = r.state.bank;
+    S = { ...blank(), ...r.state, bank: theirs || mine };
+    // ตัวกลางยังไม่เคยเก็บยอดธนาคาร (null) ให้ส่งค่าที่ตั้งไว้ในเครื่องขึ้นไป
+    if (theirs === null && Object.keys(mine.acc).length && !queue.some(o => o.op === 'bank')) queue.push({ op: 'bank', bank: mine });
     queue.forEach(o => apply(S, o));
     set('queue', queue); set('cache', S); sync.error = '';
   } else sync.error = errText(r);
@@ -162,6 +166,23 @@ function planResult() {
   return `<div class="row between" style="margin-top:16px"><span>${rest < 0 ? 'ขาดเดือนละ' : 'เหลือใช้ต่อเดือน'}</span><b class="${rest < 0 ? 'over' : ''}" style="font-size:20px;font-weight:600">${num(rest)}</b></div>${rest > 0 ? `<div class="row between" style="margin-top:6px"><span>ใช้ได้เฉลี่ยวันละ</span><b class="in" style="font-size:24px;font-weight:600">${num(Math.floor(rest / days))}</b></div>` : '<p class="sm over" style="margin-top:6px">รายจ่ายประจำรวมเงินเก็บมากกว่ารายได้</p>'}`;
 }
 
+/* ยอดแต่ละธนาคาร = ยอดจริงที่ตั้งไว้ + เงินเข้า − เงินออก หลังเวลาที่ตั้ง */
+const accs = () => Object.keys(BANKS).filter(b => S.bank.acc[b]);
+function bankMoves(t) {
+  const [x, y] = String(t.bank || '').split('>'), to = y === 'PROMPTPAY' ? S.bank.pp : y;
+  return t.type === 'จ่าย' ? [[x, -t.amount]] : t.type === 'รับ' ? [[to, t.amount]] : t.type === 'ย้ายเงิน' ? [[x, -t.amount], [to, t.amount]] : [];
+}
+const bankTx = b => S.tx.filter(t => t.date > S.bank.acc[b].at && bankMoves(t).some(m => m[0] === b));
+const bankMove = (t, b) => round(bankMoves(t).reduce((a, m) => a + (m[0] === b ? m[1] : 0), 0));
+const bankBal = b => round(bankTx(b).reduce((a, t) => a + bankMove(t, b), S.bank.acc[b].bal));
+const bankSum = () => round(accs().reduce((a, b) => a + bankBal(b), 0));
+function isMe(name) {
+  const core = s => String(s || '').toLowerCase().replace(/^(นางสาว|นาย|นาง|น\.\s?ส\.|mrs\.?\s|mr\.?\s|ms\.?\s|miss\s)\s*/i, '').trim().split(/\s+/), a = core(name);
+  return !!a[0] && S.me.some(m => { const b = core(m), s = (a[1] || '').replace(/[.*x]+$/, ''); return a[0] === b[0] && (!s || !b[1] || b[1].startsWith(s) || s.startsWith(b[1])); });
+}
+// โอนหาตัวเองที่ยืนยันเป็นรายจ่ายไปแล้ว
+const selfPaid = () => S.tx.filter(t => t.type === 'จ่าย' && t.src === 'จากสลิป' && isMe(t.name));
+
 const cameFrom = {};
 const backTo = (page, d) => cameFrom[page] || d;
 
@@ -195,6 +216,20 @@ function notice() {
   return '';
 }
 
+const minus = n => (n < 0 ? '−' : '') + num(n);
+function bankCard() {
+  const bs = accs();
+  if (!bs.length) return `<button class="set" style="margin-top:18px;border-bottom:1px solid var(--line)" data-go="banks"><span class="grow">ดูยอดเงินแต่ละธนาคาร<small>ใส่ยอดครั้งแรก แล้วระบบบวกลบให้จากสลิป</small></span>${svg(I.next, 18, 2)}</button>`;
+  return `<button class="card bankcard" data-go="banks"><span class="row between"><span style="font-weight:600">เงินในธนาคาร</span><b style="font-size:20px;font-weight:600">${minus(bankSum())}</b></span>${bs.map(b => `<span class="row between" style="margin-top:8px"><span>${bankOne(b)}</span><span class="${bankBal(b) < 0 ? 'over' : ''}">${minus(bankBal(b))}</span></span>`).join('')}</button>`;
+}
+/** ช่องเลือกธนาคารในหน้าจดรายการ */
+function bankPick(d) {
+  const [x, y] = String(d.bank || '').split('>'), has = accs();
+  if (d.type === 'เก็บ' || (!has.length && !d.bank)) return '';
+  const one = (side, label, v) => `<label class="field grow" style="margin-top:8px"><span>${label}</span><select class="input" data-change="bank-${side}"><option value="">${d.type === 'ย้ายเงิน' ? 'ไม่ระบุ' : 'เงินสดหรือไม่ระบุ'}</option>${[...new Set([...has, v].filter(b => BANKS[b]))].map(b => `<option value="${b}" ${b === v ? 'selected' : ''}>${BANKS[b][3] || BANKS[b][1]}</option>`).join('')}</select></label>`;
+  return `<div class="row" style="gap:8px">${d.type !== 'รับ' ? one('from', d.type === 'จ่าย' ? 'จ่ายจาก' : 'จากธนาคาร', x) : ''}${d.type !== 'จ่าย' ? one('to', d.type === 'รับ' ? 'เข้าบัญชี' : 'ไปธนาคาร', y) : ''}</div>`;
+}
+
 /* ---------- หน้าต่าง ๆ ---------- */
 const PAGES = {
   home() {
@@ -205,6 +240,7 @@ const PAGES = {
 <div class="bar" role="img" aria-label="รายรับ ${num(t.inn)} ใช้ไป ${num(t.out)} เก็บ ${num(t.save)}">${base ? seg(t.out, 'spend') + seg(t.save, 'main') + seg(Math.max(t.left, 0), 'rest') : ''}</div>
 <div class="three"><div><span class="xs mut">รายรับ</span><b>${num(t.inn)}</b></div><div><span class="xs over">ใช้ไป</span><b>${num(t.out)}</b></div><div><span class="xs">เก็บ</span><b>${t.save < 0 ? '−' : ''}${num(t.save)}</b></div></div>
 ${S.slips.length ? `<button class="banner" data-go="slips">${svg(I.slip)}<span class="grow">สลิปรอตรวจ ${S.slips.length} ใบ</span><span>ตรวจเลย</span></button>` : ''}${notice()}
+${bankCard()}
 <div class="row between" style="margin-top:16px"><h2>ล่าสุด</h2>${rows.length ? '<button class="plain" data-go="list">ดูทั้งหมด</button>' : ''}</div>
 ${rows.map(r => txRow(r, true)).join('') || '<p class="empty">ยังไม่มีรายการในเดือนนี้ แตะปุ่ม + เพื่อจดรายการแรก</p>'}`);
   },
@@ -225,11 +261,11 @@ ${rows.map(r => txRow(r, true)).join('') || '<p class="empty">ยังไม่
     }).join('')}${q.filter(s => slipReady(slipDraft(s))).length > 1 ? '<button class="plain" style="width:100%;margin-top:14px;font-weight:600" data-act="slip-all">ยืนยันทั้งหมด</button>' : ''}`);
   },
   add() {
-    const d = V.draft, types = ['จ่าย', 'รับ', 'เก็บ'].concat(d.id || d.slip ? ['ย้ายเงิน'] : []), goals = goalsSorted();
+    const d = V.draft, types = ['จ่าย', 'รับ', 'เก็บ'].concat(d.id || d.slip || accs().length > 1 ? ['ย้ายเงิน'] : []), goals = goalsSorted();
     const opts = d.type === 'เก็บ' ? goals.map(g => [g.id, g.name, d.goal === g.id]) : d.type === 'ย้ายเงิน' ? [] : catsOf(d.type).map(c => [c.name, c.name, d.cat === c.name]);
     return sub(d.id ? 'แก้รายการ' : d.slip ? 'แก้สลิป' : d.out ? 'ถอนเงินเก็บ' : 'จดรายการ', `${d.out ? '' : `<div class="seg">${types.map(t => `<button data-act="type" data-v="${t}" aria-pressed="${d.type === t}">${t}</button>`).join('')}</div>`}
 <div id="amount" aria-live="polite" style="text-align:center;margin-top:10px">${big(draftAmount())}</div>
-<input class="input" style="margin-top:6px" maxlength="80" aria-label="ชื่อร้านหรือบันทึก" placeholder="ชื่อร้าน (ไม่ใส่ก็ได้)" value="${esc(d.name)}" data-input="name"><input class="input" style="margin-top:8px" type="datetime-local" aria-label="วันเวลา" value="${d.date.replace(' ', 'T')}" data-input="date">
+<input class="input" style="margin-top:6px" maxlength="80" aria-label="ชื่อร้านหรือบันทึก" placeholder="ชื่อร้าน (ไม่ใส่ก็ได้)" value="${esc(d.name)}" data-input="name"><input class="input" style="margin-top:8px" type="datetime-local" aria-label="วันเวลา" value="${d.date.replace(' ', 'T')}" data-input="date">${bankPick(d)}
 <div class="grid">${opts.map(o => `<button class="chip" data-act="pick" data-v="${esc(o[0])}" aria-pressed="${o[2]}">${esc(o[1])}</button>`).join('')}</div>
 ${d.type === 'เก็บ' && !goals.length ? '<p class="sm mut" style="margin:4px 0 10px">ยังไม่มีเป้าเงินเก็บ</p><button class="btn line" data-act="goal-new">ตั้งเป้าแรก</button>' : ''}${d.type === 'ย้ายเงิน' ? '<p class="sm mut">โอนระหว่างบัญชีตัวเอง ไม่นับเป็นรายรับหรือรายจ่าย</p>' : ''}
 <div class="keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'].map(k => `<button data-act="key" data-v="${k}" ${k === '⌫' ? 'aria-label="ลบ"' : k === '.' ? 'aria-label="จุดทศนิยม"' : ''}>${k}</button>`).join('')}</div>
@@ -268,6 +304,23 @@ ${st.rows.length ? `<div class="meter" role="img" aria-label="จ่ายแล
 <h2 style="margin-top:32px">คำนวณเงินใช้ต่อวัน</h2><div class="row" style="gap:8px;align-items:flex-start"><label class="field grow"><span>รายได้ต่อเดือน</span><input class="input" inputmode="decimal" data-input="plan-income" value="${p.income || ''}" placeholder="เช่น 30000"></label><label class="field grow"><span>อยากเก็บต่อเดือน</span><input class="input" inputmode="decimal" data-input="plan-save" value="${p.save || ''}" placeholder="0"></label></div>
 <div id="plan" aria-live="polite">${planResult()}</div>`, 'summary');
   },
+  banks() {
+    const bs = accs(), self = selfPaid(), rest = Object.keys(BANKS).filter(b => !BANKS[b][3] && !S.bank.acc[b]), first = ['KBANK', 'SCB', 'TTB', 'KTB', 'BBL', 'BAY', 'GSB'].filter(b => rest.includes(b));
+    const lost = !S.bank.pp && bs.length && S.tx.some(t => t.type === 'ย้ายเงิน' && /PROMPTPAY$/.test(t.bank || '') && t.date > S.bank.acc[bs[0]].at);
+    return sub('เงินในธนาคาร', `${bs.length ? `<div class="mut" style="margin-top:12px;font-size:15px">รวมทุกธนาคาร</div>${big(baht(bankSum()))}<div style="margin-top:14px">${bs.map(b => `<button class="tx" data-act="bank-edit" data-v="${b}"><span class="grow">${bankOne(b)}<span class="xs mut" style="display:block;margin-top:3px">${BANKS[b][1]} · นับจาก ${shortDate(S.bank.acc[b].at)} ${S.bank.acc[b].at.slice(11)}</span></span><span class="a ${bankBal(b) < 0 ? 'over' : ''}">${minus(bankBal(b))}</span>${svg(I.next, 18, 2)}</button>`).join('')}</div>` : '<p style="margin-top:12px">เลือกธนาคาร แล้วใส่ยอดที่เห็นในแอปธนาคารตอนนี้ จากนั้นสลิปที่เข้ามาจะหักหรือเพิ่มยอดให้เอง</p>'}
+${S.slips.length && bs.length ? `<button class="banner" data-go="slips">${svg(I.slip)}<span class="grow">รอตรวจ ${S.slips.length} ใบ ยังไม่รวมในยอด</span></button>` : ''}
+${bs.length && !S.me.length ? `<button class="set" style="margin-top:14px" data-go="me"><span class="grow over">ใส่ชื่อบัญชีของฉัน<small>จำเป็นต่อการรู้ว่าเป็นการโอนระหว่างธนาคารของคุณเอง</small></span>${svg(I.next, 18, 2)}</button>` : ''}
+${self.length ? `<section class="card"><b style="font-weight:600">โอนหาตัวเอง ${self.length} รายการยังนับเป็นรายจ่าย</b><p class="sm mut" style="margin:4px 0 12px">รวม ${num(self.reduce((a, t) => a + t.amount, 0))} บาท เปลี่ยนแล้วจะไม่นับเป็นรายจ่าย</p><button class="btn line" data-act="bank-self">เปลี่ยนเป็นย้ายเงิน</button></section>` : ''}
+<h2 style="margin-top:28px">เพิ่มธนาคาร</h2><div class="grid">${first.concat(V.allBanks ? rest.filter(b => !first.includes(b)) : []).map(b => `<button class="chip" data-act="bank-edit" data-v="${b}">${BANKS[b][1]}</button>`).join('')}${V.allBanks || rest.length === first.length ? '' : '<button class="chip" data-act="bank-all">อื่น ๆ</button>'}</div>
+${bs.length ? `<label class="field"><span class="${lost ? 'over' : ''}">พร้อมเพย์ของฉันเข้าธนาคารไหน</span><select class="input" data-change="bank-pp"><option value="">ยังไม่ได้เลือก</option>${bs.map(b => `<option value="${b}" ${S.bank.pp === b ? 'selected' : ''}>${BANKS[b][1]}</option>`).join('')}</select></label><p class="xs mut" style="margin-top:8px">สลิปที่โอนเข้าพร้อมเพย์ไม่บอกธนาคารปลายทาง จึงต้องเลือกไว้</p>` : ''}`, backTo('banks', 'home'));
+  },
+  bankEdit() {
+    const b = V.bk.id, a = S.bank.acc[b], tx = a ? bankTx(b).sort(newest).slice(0, 50) : [];
+    return sub(BANKS[b][1], `${a ? `<div style="margin-top:14px">${bankOne(b)}</div>${big(baht(bankBal(b)))}` : ''}
+<label class="field"><span>${a ? 'ปรับให้ตรงกับยอดจริงตอนนี้' : 'ยอดเงินในแอปธนาคารตอนนี้'}</span><input class="input" inputmode="decimal" data-input="bk-bal" value="${esc(V.bk.bal)}" placeholder="เช่น 5000"></label>
+<button class="btn" style="margin-top:12px" data-act="bank-save">บันทึกยอด</button><p class="xs mut" style="margin-top:8px">รายการก่อนเวลาที่กดบันทึกจะไม่ถูกหักซ้ำ เพราะยอดนี้รวมไว้แล้ว</p>
+${a ? `<h2 style="margin:26px 0 8px">หลังตั้งยอด</h2>${tx.map(t => { const m = bankMove(t, b); return `<div class="tx"><span class="grow"><span class="n" style="display:block">${esc(t.name || t.cat || t.type)}</span><span class="xs mut">${t.type} · ${shortDate(t.date)} ${t.date.slice(11)}</span></span><span class="a ${m > 0 ? 'in' : ''}">${m > 0 ? '+' : m < 0 ? '−' : ''}${num(m)}</span></div>`; }).join('') || '<p class="empty">ยังไม่มีเงินเข้าออก</p>'}<button class="btn warn" style="margin-top:18px" data-act="bank-del">เอาธนาคารนี้ออก</button>` : ''}`, 'banks');
+  },
   fixedEdit() {
     const f = V.fx;
     return sub('แก้รายจ่ายประจำ', `<label class="field"><span>รายการ</span><input class="input" maxlength="60" value="${esc(f.name)}" data-input="fx-name" placeholder="เช่น ค่าไฟ"></label>
@@ -282,7 +335,7 @@ ${st.rows.length ? `<div class="meter" role="img" aria-label="จ่ายแล
     const r = (go, l, d) => `<button class="set" data-go="${go}"><span class="grow">${l}<small>${d}</small></span>${svg(I.next, 18, 2)}</button>`;
     const st = !get('url', '') ? 'ยังไม่ได้เชื่อม' : sync.error ? esc(sync.error) : queue.length ? `รอส่ง ${queue.length} รายการ` : 'เชื่อมแล้ว';
     return sub('ตั้งค่า', `<h2 style="margin-top:20px">หน้าจอ</h2><div class="themes">${t('light', 'สว่าง', L)}${t('dark', 'มืด', D)}${t('auto', 'ตามเครื่อง', L + D.replace('"d"', '"d half"'))}</div>
-<h2 style="margin:30px 0 10px">ข้อมูล</h2>${r('connect', 'Google Drive', st)}${r('guide', 'อ่านสลิปตอนชาร์จ', 'วิธีตั้งคำสั่งลัดบน iPhone')}${r('me', 'ชื่อบัญชีของฉัน', S.me.length ? esc(S.me.join(', ')) : 'ใช้แยกเงินเข้า เงินออก และการย้ายเงิน')}${r('budget', 'งบและหมวด', n ? `ตั้งงบไว้ ${n} หมวด` : 'ยังไม่ได้ตั้งงบ')}
+<h2 style="margin:30px 0 10px">ข้อมูล</h2>${r('connect', 'Google Drive', st)}${r('guide', 'อ่านสลิปตอนชาร์จ', 'วิธีตั้งคำสั่งลัดบน iPhone')}${r('banks', 'เงินในธนาคาร', accs().length ? accs().map(b => BANKS[b][1]).join(', ') : 'ยังไม่ได้ตั้งยอด')}${r('me', 'ชื่อบัญชีของฉัน', S.me.length ? esc(S.me.join(', ')) : 'ใช้แยกเงินเข้า เงินออก และการย้ายเงิน')}${r('budget', 'งบและหมวด', n ? `ตั้งงบไว้ ${n} หมวด` : 'ยังไม่ได้ตั้งงบ')}
 <h2 style="margin:30px 0 10px">ความปลอดภัย</h2>${get('pin', null) ? `<button class="set" data-act="pin-off"><span class="grow">ปิด PIN<small>ตอนนี้ต้องใส่ PIN ทุกครั้งที่เปิดแอป</small></span></button>` : `<button class="set" data-act="pin-on"><span class="grow">ตั้ง PIN<small>ขอ PIN 4 หลักทุกครั้งที่เปิดแอป</small></span>${svg(I.next, 18, 2)}</button>`}
 <h2 style="margin:30px 0 10px">แอป</h2><button class="set" data-act="check-version"><span class="grow">ตรวจหาเวอร์ชันใหม่<small>เวอร์ชัน ${VERSION}</small></span>${svg(I.sync, 20, 2)}</button>`);
   },
@@ -302,7 +355,7 @@ ${on ? '<div class="row" style="gap:8px;margin-top:14px"><button class="btn line
 <p class="sm mut">รูปเดิมถูกส่งซ้ำได้ ระบบจะข้ามให้เอง ตัวรูปไม่ถูกส่งออกจากเครื่อง ส่งเฉพาะข้อความที่อ่านได้</p>`, 'settings');
   },
   me() {
-    return sub('ชื่อบัญชีของฉัน', `<p style="margin-top:12px">ใส่ชื่อ นามสกุล แบบที่ขึ้นในสลิป บรรทัดละชื่อ ถ้าบางธนาคารแสดงเป็นภาษาอังกฤษ ให้ใส่เพิ่มอีกบรรทัด</p><label class="field"><span>ชื่อ</span><textarea class="input" id="me" placeholder="สมชาย ใจดี&#10;Somchai Jaidee">${esc(S.me.join('\n'))}</textarea></label><button class="btn" style="margin-top:16px" data-act="me-save">บันทึก</button><p class="sm mut" style="margin-top:12px">มีผลกับสลิปที่รอตรวจอยู่และสลิปใหม่</p>`, 'settings');
+    return sub('ชื่อบัญชีของฉัน', `<p style="margin-top:12px">ใส่ชื่อ นามสกุล แบบที่ขึ้นในสลิป บรรทัดละชื่อ ถ้าบางธนาคารแสดงเป็นภาษาอังกฤษ ให้ใส่เพิ่มอีกบรรทัด</p><label class="field"><span>ชื่อ</span><textarea class="input" id="me" placeholder="สมชาย ใจดี&#10;Somchai Jaidee">${esc(S.me.join('\n'))}</textarea></label><button class="btn" style="margin-top:16px" data-act="me-save">บันทึก</button><p class="sm mut" style="margin-top:12px">มีผลกับสลิปที่รอตรวจอยู่และสลิปใหม่</p>`, backTo('me', 'settings'));
   },
   budget() {
     return sub('งบและหมวด', `<p style="margin-top:12px">งบต่อเดือน เว้นว่างได้ถ้าไม่ต้องการตั้ง</p>${catsOf('จ่าย').map((c, i) => `<label class="set"><span class="grow">${esc(c.name)}</span><input class="input" style="width:132px;text-align:right" inputmode="decimal" data-budget="${i}" value="${c.budget || ''}" placeholder="ไม่ตั้ง"></label>`).join('')}<button class="btn" style="margin-top:12px" data-act="budget-save">บันทึกงบ</button>
@@ -465,6 +518,19 @@ const ACT = {
   },
   'fx-del': () => { const f = S.fixed.find(x => x.id === V.fx.id); commit({ op: 'fixeddel', id: f.id }); go('fixed'); toast('ลบแล้ว', [{ op: 'fixed', row: f }]); },
   'fixed-pay': d => { const f = S.fixed.find(x => x.id === d.id); openDraft({ type: 'จ่าย', name: f.name, cat: f.cat, v: String(f.amount) }); toast('ถ้าจ่ายผ่าน K PLUS รอสลิปเข้าเองได้'); },
+  'bank-all': () => { V.allBanks = true; render(); },
+  'bank-edit': d => { V.bk = { id: d.v, bal: '' }; go('bankEdit'); },
+  'bank-save': () => {
+    const n = money(V.bk.bal), b = V.bk.id;
+    if (n === null || Number.isNaN(n)) return toast('ใส่ยอดเป็นตัวเลข');
+    commit({ op: 'bank', bank: { ...S.bank, acc: { ...S.bank.acc, [b]: { bal: n, at: now() } } } });
+    go('banks'); toast(`ตั้งยอด ${BANKS[b][1]} แล้ว`);
+  },
+  'bank-del': () => {
+    const old = S.bank, acc = { ...old.acc }, b = V.bk.id; delete acc[b];
+    commit({ op: 'bank', bank: { acc, pp: old.pp === b ? '' : old.pp } }); go('banks'); toast('เอาออกแล้ว', [{ op: 'bank', bank: old }]);
+  },
+  'bank-self': () => { const xs = selfPaid().map(t => ({ ...t })); commit(...xs.map(t => ({ op: 'tx', row: { ...t, type: 'ย้ายเงิน', cat: '' } }))); render(); toast(`เปลี่ยนแล้ว ${xs.length} รายการ`, xs.map(row => ({ op: 'tx', row }))); },
   theme: d => { set('theme', d.v); theme(); render(); },
   connect: async () => {
     const url = $('#c-url').value.trim(), key = $('#c-key').value.trim(), msg = t => { const e = $('#c-msg'); if (e) e.textContent = t; };
@@ -477,7 +543,7 @@ const ACT = {
   },
   disconnect: () => { if (confirm(queue.length ? `มี ${queue.length} รายการที่ยังไม่ได้ส่งขึ้น Google Sheet และจะหายไป เลิกเชื่อมเลยไหม` : 'ลบรหัสและสำเนาข้อมูลออกจากเครื่องนี้ไหม')) { wipe(); go('home'); } },
   copy: async d => { try { await navigator.clipboard.writeText(get(d.v, '')); toast('คัดลอกแล้ว'); } catch { toast('คัดลอกไม่ได้ ลองเปิดผ่าน Safari'); } },
-  'me-save': () => { commit({ op: 'me', names: $('#me').value.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 10) }); go('settings'); toast('บันทึกชื่อแล้ว'); },
+  'me-save': () => { commit({ op: 'me', names: $('#me').value.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 10) }); go(backTo('me', 'settings')); toast('บันทึกชื่อแล้ว'); },
   'budget-save': () => {
     const cs = catsOf('จ่าย'), vals = [...document.querySelectorAll('[data-budget]')].map(e => money(e.value));
     if (vals.some(Number.isNaN)) return toast('งบต้องเป็นตัวเลข');
@@ -547,11 +613,12 @@ document.addEventListener('input', e => {
   else if (k === 'name') V.draft.name = v;
   else if (k === 'date') V.draft.date = v.replace('T', ' ').slice(0, 16);
   else if (k?.startsWith('fx-')) V.fx[k.slice(3)] = v;
+  else if (k === 'bk-bal') V.bk.bal = v;
   else if (k?.startsWith('plan-')) { readPlan(); $('#plan').innerHTML = planResult(); }
   else if (k === 'goalName') V.goal.name = v;
   else if (k === 'goalTarget') V.goal.target = v;
 });
-document.addEventListener('change', e => { if (e.target.dataset.input?.startsWith('plan-')) { readPlan(); commit({ op: 'plan', plan: { ...S.plan } }); } if (e.target.dataset.change === 'month') { V.month = e.target.value; render(); } });
+document.addEventListener('change', e => { if (e.target.dataset.input?.startsWith('plan-')) { readPlan(); commit({ op: 'plan', plan: { ...S.plan } }); } const c = e.target.dataset.change; if (c === 'bank-pp') { commit({ op: 'bank', bank: { ...S.bank, pp: e.target.value } }); e.target.blur(); render(); } else if (c === 'bank-from' || c === 'bank-to') { const p = String(V.draft.bank || '').split('>'); p[c === 'bank-to' ? 1 : 0] = e.target.value; V.draft.bank = (p[0] || '') + (p[1] ? '>' + p[1] : ''); } if (e.target.dataset.change === 'month') { V.month = e.target.value; render(); } });
 document.addEventListener('keydown', e => {
   if (e.key !== 'Enter' || e.isComposing) return;
   if (e.target.id === 'fq-name') $('#fq-amount').focus(); else if (e.target.id === 'fq-amount') ACT['fixed-add']();

@@ -168,9 +168,22 @@ function applyOp_(op) {
   else if (op.op === 'fixed' && w.id) { w.closed = ''; put_('fixed', w, byId_(w.id)); }
   else if (op.op === 'fixeddel' && op.id) { if (read_('fixed').some(byId_(op.id))) put_('fixed', { closed: 'ใช่' }, byId_(op.id)); }
   else if (op.op === 'plan') PropertiesService.getScriptProperties().setProperty('PLAN', JSON.stringify({ income: Number(op.plan && op.plan.income) || 0, save: Number(op.plan && op.plan.save) || 0 }));
+  else if (op.op === 'bank') PropertiesService.getScriptProperties().setProperty('BANK', JSON.stringify(bankClean_(op.bank)));
   else if (op.op === 'cat' && w.name) put_('cat', w, function (r) { return r.type === w.type && r.name === w.name; });
   else if (op.op === 'shop' && w.name) { w.at = now_(); put_('shop', w, function (r) { return r.name === w.name && r.type === w.type; }); }
   else if (op.op === 'me') { PropertiesService.getScriptProperties().setProperty('ME', JSON.stringify(op.names || [])); reread_(); }
+}
+
+/** ยอดตั้งต้นของแต่ละธนาคาร { acc: { KBANK: { bal, at } }, pp: ธนาคารที่ผูกพร้อมเพย์ } */
+function bankClean_(b) {
+  var r = { acc: {}, pp: '' }, ok = /^[A-Z]{2,9}$/;
+  b = b || {};
+  Object.keys(b.acc || {}).forEach(function (k) {
+    var a = b.acc[k];
+    if (ok.test(k) && a && isFinite(a.bal) && /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(a.at)) r.acc[k] = { bal: Number(a.bal), at: a.at };
+  });
+  if (ok.test(b.pp) && r.acc[b.pp]) r.pp = b.pp;
+  return r;
 }
 
 function me_() {
@@ -187,6 +200,7 @@ function state_() {
     goals: clean(read_('goal').filter(function (r) { return r.id && !r.closed; }), ['closed']),
     cats: clean(read_('cat').filter(function (r) { return r.name; }), []),
     fixed: clean(read_('fixed').filter(function (r) { return r.id && !r.closed; }), ['closed']),
+    bank: JSON.parse(PropertiesService.getScriptProperties().getProperty('BANK') || 'null'), // null = ยังไม่เคยตั้ง
     plan: JSON.parse(PropertiesService.getScriptProperties().getProperty('PLAN') || '{}'),
     me: me_()
   };
@@ -241,11 +255,12 @@ function reread_() {
     if (!r.id || !r.text) return;
     var s = parseSlip(r.text, new Date());
     classify_(s);
-    if (r.status !== WAIT) { if (s.bank && r.bank !== s.bank) put_('slip', { bank: s.bank }, byId_(r.id)); banks['t-' + r.id] = s.bank; return; }
+    if (r.status !== WAIT) { if (s.bank && r.bank !== s.bank) put_('slip', { bank: s.bank }, byId_(r.id)); banks['t-' + r.id] = { was: r.bank, is: s.bank }; return; }
     if (s.date && s.date < START) s.status = 'ข้าม';
     put_('slip', s, byId_(r.id));
   });
-  read_('tx').forEach(function (r) { if (!r.del && banks[r.id] && r.bank !== banks[r.id]) put_('tx', { bank: banks[r.id] }, byId_(r.id)); });
+  read_('tx').forEach(function (r) { var b = banks[r.id]; // ไม่ทับธนาคารที่แก้เอง
+    if (!r.del && b && r.bank !== b.is && (!r.bank || r.bank === b.was)) put_('tx', { bank: b.is }, byId_(r.id)); });
   // รายการจากสลิปก่อนวันเริ่ม ซ่อนไว้ในชีต ลบคำว่า ใช่ ในช่อง ลบแล้ว เพื่อกู้คืน
   read_('tx').forEach(function (r) {
     if (r.id && !r.del && tooOld_(r)) put_('tx', { del: 'ใช่', at: now_() }, byId_(r.id));

@@ -176,8 +176,12 @@ test('เติมคอลัมน์ธนาคารให้ชีตเ�
   const q = s.post({ key, action: 'sync' }).state.slips[0];
   assert.equal(q.bank, 'KBANK>SCB');
   s.post({ key, action: 'sync', ops: [{ op: 'tx', row: { id: 't-' + q.id, date: '2027-01-01 17:05', type: 'จ่าย', amount: 5, cat: '', name: 'x', goal: '', src: 'จากสลิป', ref: '', note: '', bank: 'KBANK' } }, { op: 'slip', id: q.id, status: 'ยืนยันแล้ว' }] });
+  const sg = s.sheets['สลิปรอตรวจ'].g, bc = sg[0].indexOf('ธนาคาร'); sg[1][bc] = 'KBANK'; // ค่าจากตัวอ่านรุ่นเก่า
   s.props.PARSER = '4';
   assert.equal(s.post({ key, action: 'sync' }).state.tx[0].bank, 'KBANK>SCB');
+  s.post({ key, action: 'sync', ops: [{ op: 'tx', row: { id: 't-' + q.id, bank: 'TTB>SCB', date: '2027-01-01 17:05' } }] });
+  s.props.PARSER = '4';
+  assert.equal(s.post({ key, action: 'sync' }).state.tx[0].bank, 'TTB>SCB');
   assert.ok(s.sheets['รายการ'].g[0].includes('ธนาคาร'));
 });
 
@@ -196,4 +200,11 @@ test('สลิป ttb และ SCB ที่โอนผ่านพร้อ�
     const s = ctx.parseSlip(text, n);
     assert.deepEqual([s.amount, s.date.slice(0, 10), s.fromBank, s.toBank, s.to, ctx.slipType(s, me)], [amount, '2027-01-02', bank, 'PROMPTPAY', 'นาย สมชาย ใจดี', 'ย้ายเงิน']);
   });
+});
+
+test('ยอดธนาคาร: เก็บเฉพาะค่าที่ถูกต้อง', () => {
+  const s = makeServer(), key = s.key(), go = ops => JSON.parse(JSON.stringify(s.post({ key, action: 'sync', ops }).state.bank));
+  assert.equal(go([]), null);
+  assert.deepEqual(go([{ op: 'bank', bank: { acc: { KBANK: { bal: 100.5, at: '2027-01-02 07:00' }, '<b>': { bal: 1, at: '2027-01-02 07:00' }, SCB: { bal: 'x', at: '' } }, pp: 'SCB' } }]), { acc: { KBANK: { bal: 100.5, at: '2027-01-02 07:00' } }, pp: '' });
+  assert.deepEqual(go([{ op: 'bank', bank: { acc: {}, pp: '' } }]), { acc: {}, pp: '' });
 });
