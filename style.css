@@ -54,6 +54,8 @@ h2 { font-size: 17px; font-weight: 600; }
 .tx { width: 100%; min-height: 58px; padding: 6px 0; border: 0; border-top: 1px solid var(--line); background: none; display: flex; align-items: center; gap: 12px; text-align: left; }
 .tx .n { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bank { display: inline-block; min-width: 46px; padding: 1px 6px; border-radius: 6px; font-size: 11px; font-weight: 700; line-height: 1.5; text-align: center; vertical-align: 1px; }
+.card.due { border-color: var(--spend); }
+.due .n { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bankcard { display: block; width: 100%; text-align: left; font-size: 16px; }
 .bank svg { margin-right: 3px; vertical-align: -1.5px; }
 .meta { display: inline-block; max-width: 100%; }
