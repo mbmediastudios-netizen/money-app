@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.7';
+const VERSION = '1.8';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -207,7 +207,7 @@ const bankTag = (v, type, name) => { // v = 'ผู้โอน>ผู้รั�
 };
 function txRow(t, withDate) {
   const label = t.type === 'เก็บ' ? (t.amount < 0 ? 'ถอนจากเงินเก็บ' : 'เงินเก็บ') : t.type === 'ย้ายเงิน' ? 'ย้ายเงิน' : t.cat;
-  return `<button class="tx" data-act="edit" data-id="${esc(t.id)}"><span class="grow"><span class="n" style="display:block">${esc(t.name || t.cat || t.type)}</span><span class="xs mut">${bankTag(t.bank, t.type, t.name)}${[label, withDate ? shortDate(t.date) : t.date.slice(11), t.bank ? '' : t.src].filter(Boolean).map(esc).join(' · ')}</span></span><span class="a ${t.type === 'รับ' ? 'in' : ''}">${amt(t)}</span></button>`;
+  return `<button class="tx" data-act="edit" data-id="${esc(t.id)}"><span class="grow"><span class="n" style="display:block">${esc(t.name || t.cat || t.type)}</span><span class="xs mut">${bankTag(t.bank, t.type, t.name)}${[label, withDate ? `${shortDate(t.date)} ${t.date.slice(11)}` : t.date.slice(11), t.bank ? '' : t.src].filter(Boolean).map(esc).join(' · ')}</span></span><span class="a ${t.type === 'รับ' ? 'in' : ''}">${amt(t)}</span></button>`;
 }
 const newest = (a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id);
 function notice() {
