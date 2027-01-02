@@ -298,3 +298,15 @@ test('สลิปจ่ายบิล ttb วันที่ 30 ธ.ค. เ�
   const st = s.post({ key, action: 'sync' }).state;
   assert.equal(st.slips.length, 0); assert.deepEqual(st.old.map(x => [x.to, x.amount, x.date]), [['บัตรเครดิต ทีทีบี', 7400.25, '2026-12-30 07:18']]);
 });
+
+test('สลิปกรุงไทยจ่ายค่าน้ำ: ไม่หยิบงวดที่ค้างเป็นวันจ่าย และอ่านชื่อที่มีดอกจันได้', () => {
+  const top = ['Krungthai', 'กรุงไทย', 'จ่ายบิลสำเร็จ', 'รหัสอ้างอิง mKTB3000000001', 'จาก', 'NAME', 'กรุงไทย', 'XXX-X-XX111-1', 'ไปยัง', 'การประปานครหลวง (กปน.)', '(7337)'];
+  const L = ['ทะเบียนผู้ใช้น้ำ', 'จำนวนเงิน', 'ยอดค้างจ่ายประจำเดือน 16/12/69', 'ค่าธรรมเนียมเกินกำหนด', 'ค่าธรรมเนียม', 'วันที่ทำรายการ'], R = ['50000001', '125.25 บาท', '110.25 บาท', '15.00 บาท', '0.00 บาท', '02 ม.ค. 2570 - 00:39'];
+  const forms = [L.map((l, i) => l + ' ' + R[i]), L.flatMap((l, i) => [l, R[i]]), [...L, ...R], [...R, ...L]];
+  forms.forEach(f => ['สมชาย ใ***', 'สมชาย ใ* * *', 'สมชาย ใ *'].forEach(n => {
+    const s = makeServer(), key = s.key(); s.post({ key, action: 'sync', ops: [{ op: 'me', names: ['สมชาย ใจดี'] }] });
+    assert.equal(s.post({ key, action: 'slip', text: [...top, ...f].join('\n').replace('NAME', n) }).result, 'added');
+    const x = s.post({ key, action: 'sync' }).state.slips[0];
+    assert.deepEqual([x.amount, x.date, x.type, x.to, x.bank], [125.25, '2027-01-02 00:39', 'จ่าย', 'การประปานครหลวง (กปน.)', 'KTB']);
+  }));
+});

@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.32';
+const VERSION = '1.33';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -234,7 +234,7 @@ function billGuess(t, st, taken = new Set()) {
   const fs = st.rows.map(r => r.f), no = S.tx.some(x => x.note === 'bill:-' && plainName(x.name) === plainName(t.name)), shop = SHOPS.find(x => x[0].test(t.name || ''));
   return st.rows.filter(r => !taken.has(r.f.id)).map(r => {
     const { f } = r, s = billScore(f, t), open = handOnly(r, t), d = Math.abs(t.amount - f.amount) / f.amount, o = { r, f, s, d, sure: open && billFits(f, t, fs) };
-    if (o.sure || (s >= 2 && (open || r.real < f.amount * .9))) return o;
+    if (o.sure || (s >= 2 && (open || r.real < f.amount * .9 || billFits(f, t, fs)))) return o; // จ่ายสองงวดในเดือนเดียวก็ถาม
     // ไม่รู้จักชื่อ แต่ยอดใกล้เคียง ถามเฉพาะบิลที่ยังไม่เคยจำชื่อ
     return open && !s && !no && !slipNames(f).length && (!shop || shop[1] === 'POWER') && (f.amount >= 300 ? d <= .15 : d === 0) ? o : null;
   }).filter(Boolean).sort((a, b) => b.sure - a.sure || b.s - a.s || a.d - b.d)[0] || null;

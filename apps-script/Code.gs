@@ -441,15 +441,19 @@ function slipDate_(text, now) {
   var FULL = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
   var EN = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   var d, mo, y, m;
-  if ((m = text.match(/(?:^|\D)(\d{1,2})\s*([ก-ฮ][ก-๙.\s]{1,12}?[ก-๙.])\s*(\d{4}|\d{2})(?!\d)/))) {
+  // ไล่ทีละจุดจนกว่าจะเจอชื่อเดือนจริง เพราะ "0.00 บาท" ที่ตามด้วยวันที่ก็หน้าตาคล้ายวันที่
+  var re = /(?:^|\D)(\d{1,2})\s*([ก-ฮ][ก-๙.\s]{1,12}?[ก-๙.])\s*(\d{4}|\d{2})(?!\d)/g;
+  while (!(mo >= 0) && (m = re.exec(text))) {
     var w = m[2].replace(/[.\s]/g, '');
     mo = TH.indexOf(w); if (mo < 0) mo = FULL.indexOf(w);
-    d = +m[1]; y = m[3];
+    d = +m[1]; y = m[3]; re.lastIndex = m.index + 1;
   }
   if (!(mo >= 0) && (m = text.match(/(?:^|\D)(\d{1,2})[\s-]*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?[\s,-]*(\d{4}|\d{2})(?!\d)/i))) {
     d = +m[1]; mo = EN.indexOf(m[2].toLowerCase()); y = m[3];
   }
-  if (!(mo >= 0) && (m = text.match(/(?:^|\D)(\d{1,2})[\/-](\d{1,2})[\/-](\d{4}|\d{2})(?!\d)/))) { d = +m[1]; mo = +m[2] - 1; y = m[3]; }
+  // วันที่แบบ 16/12/69 ไม่เอาบรรทัดที่เป็นงวดบิลหรือวันครบกำหนด
+  var own = text.split('\n').filter(function (l) { return !/ประจำเดือน|ค้าง|งวด|กำหนด|\bdue\b/i.test(l); }).join('\n');
+  if (!(mo >= 0) && (m = own.match(/(?:^|\D)(\d{1,2})[\/-](\d{1,2})[\/-](\d{4}|\d{2})(?!\d)/))) { d = +m[1]; mo = +m[2] - 1; y = m[3]; }
   // อ่านชื่อเดือนไม่ออก ใช้วันที่ต้นรหัสอ้างอิงแทน เช่น 20270102...
   if (!(mo >= 0) && (m = text.match(/(?:^|[^A-Za-z0-9])(20\d\d)(0[1-9]|1[0-2])([0-3]\d)[A-Za-z0-9]{6,}/)) && Math.abs(+m[1] - now.getFullYear()) <= 1) { y = m[1]; mo = +m[2] - 1; d = +m[3]; }
   if (!(mo >= 0 && mo < 12) || d < 1 || d > 31) return '';
@@ -474,13 +478,13 @@ function slipRef_(lines) {
 }
 
 function slipNames_(lines) {
-  var noise = /สำเร็จ|ธนาคาร|ธ\.|ค่าธรรมเนียม|จ.?นวน|บาท|อ้างอิง|เลขที่|รหัส|บันทึก|สแกน|ตรวจสอบ|สลิป|คงเหลือ|วันที่|เวลา|พร้อมเพย์|วอลเล็ท|บัญชี|ออมสิน|กสิกร|ไทยพาณิชย์|กรุงเทพ|กรุงไทย|กรุงศรี|ทหารไทย|ธนชาต|prompt ?pay|\b(success|successful|transfer|amount|fee|ref|scan|verify|date|thb|wallet)\b|^(bank|scb|ktb|ttb|kbank|bbl|bay|gsb|krungthai|krungsri|next|(ttb\s*){2,}|prompt|pay|make by.*|k ?(\+|plus))$/i;
+  var noise = /สำเร็จ|ทะเบียน|ผู้ใช้น้ำ|ผู้ใช้ไฟ|ค้างจ่าย|ค้างชำระ|เกินกำหนด|ทำรายการ|ธนาคาร|ธ\.|ค่าธรรมเนียม|จ.?นวน|บาท|อ้างอิง|เลขที่|รหัส|บันทึก|สแกน|ตรวจสอบ|สลิป|คงเหลือ|วันที่|เวลา|พร้อมเพย์|วอลเล็ท|บัญชี|ออมสิน|กสิกร|ไทยพาณิชย์|กรุงเทพ|กรุงไทย|กรุงศรี|ทหารไทย|ธนชาต|prompt ?pay|\b(success|successful|transfer|amount|fee|ref|scan|verify|date|thb|wallet)\b|^(bank|scb|ktb|ttb|kbank|bbl|bay|gsb|krungthai|krungsri|next|(ttb\s*){2,}|prompt|pay|make by.*|k ?(\+|plus))$/i;
   var bank = /^(ธ\.|ธนาคาร|รหัสพร้อมเพย์|พร้อมเพย์)|[xX*•]{2,}|\bbank\b/;
   // ชื่อบริษัทยาวถูกตัดเป็นสองบรรทัด เช่น "ABC CO.," ต่อด้วย "LTD."
   lines = lines.reduce(function (a, l) {
     if (a.length && /,$/.test(a[a.length - 1])) a[a.length - 1] += ' ' + l; else a.push(l);
     return a;
-  }, []).map(function (l) { return l.replace(/[:#]\s?\d{3,}(?=\))/g, '').replace(/^[^ก-๙]{1,4}\s+(?=(นาย|นางสาว|นาง|น\.\s?ส\.)\s*[ก-๙])/, ''); });
+  }, []).map(function (l) { return l.replace(/[:#]\s?\d{3,}(?=\))/g, '').replace(/([ก-๙])[\s"']*[*•](?:\s*[*•])*$/, '$1').replace(/^[^ก-๙]{1,4}\s+(?=(นาย|นางสาว|นาง|น\.\s?ส\.)\s*[ก-๙])/, ''); });
   var out = [], anchor = -1, footer = false;
   lines.forEach(function (l, i) {
     if (out.length && /อ้างอิง.*\d{6}|^20\d\d$/.test(l)) footer = true; // ท้ายสลิปมีแต่ลายตกแต่ง เช่น "Disney"
