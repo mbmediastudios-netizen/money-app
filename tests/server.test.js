@@ -262,3 +262,18 @@ test('เงินเดือนรายเดือน: เก็บเฉพ
   assert.equal(st.planV, 2);
   assert.deepEqual(JSON.parse(JSON.stringify(s.post({ key, action: 'sync', ops: [{ op: 'plan', plan: { income: 1, save: 0, safe: { days: '180', live: 8000, cut: '', n: 6, sso: 0, x: 1 } } }] }).state.plan.safe)), { days: 180, live: 8000, n: 6, sso: 0 });
 });
+
+test('แลกสรุปกับแอปอื่น: ส่งเฉพาะเปอร์เซ็นต์ และพังแล้วไม่กระทบงานหลัก', () => {
+  const s = makeServer(), key = s.key(), plain = x => JSON.parse(JSON.stringify(x));
+  assert.equal(s.post({ key, action: 'sync' }).state.hub, 0);
+  assert.deepEqual(plain(s.post({ key, action: 'hub', goalPct: 5 })), { ok: true, hub: null });
+  const files = {}; s.ctx.console = { error() {} };
+  s.ctx.Utilities.newBlob = t => t;
+  s.ctx.Drive = { Files: { list: o => ({ files: Object.keys(files).filter(n => o.q.includes("'" + n + "'")).map(id => ({ id })) }), create: (m, b) => { files[m.name] = b; return { id: m.name }; }, update: (m, id, b) => { files[id] = b; }, get: id => ({ getDataAsString: () => files[id] }) } };
+  assert.equal(s.post({ key, action: 'sync' }).state.hub, 1);
+  assert.deepEqual(plain(s.post({ key, action: 'hub', goalPct: 35.9 }).hub), {});
+  const out = JSON.parse(files['hub_money-app.json']); assert.equal(out.canadaGoalPct, 35); assert.deepEqual(Object.keys(out), ['v', 'at', 'canadaGoalPct']);
+  files['hub_in_money-app.json'] = '{"v":1,"apps":{}}'; assert.equal(s.post({ key, action: 'hub', goalPct: null }).hub.v, 1);
+  assert.equal('canadaGoalPct' in JSON.parse(files['hub_money-app.json']), false);
+  assert.equal(s.post({ key: 'x', action: 'hub' }).error, 'bad_key');
+});

@@ -3,7 +3,7 @@
  * วางไฟล์นี้ใน ส่วนขยาย > Apps Script ของ Google Sheet ที่เก็บข้อมูล
  * แล้วเรียก setup หนึ่งครั้งเพื่อสร้างรหัสเชื่อมต่อ (ดูวิธีใน README)
  *
- * บรรทัดถัดไปจำกัดสิทธิ์ให้เข้าถึงเฉพาะชีตไฟล์นี้
+ * สิทธิ์อยู่ใน appsscript.json: ชีตไฟล์นี้ และไฟล์ใน Drive ที่สคริปต์นี้สร้างเองเท่านั้น
  * @OnlyCurrentDoc
  */
 
@@ -53,6 +53,7 @@ function doPost(e) {
   try { req = tidy_(JSON.parse(e.postData.contents)); } catch (err) { return json_({ ok: false, error: 'bad_request' }); }
   var key = PropertiesService.getScriptProperties().getProperty('KEY');
   if (!key || !req || req.key !== key) return json_({ ok: false, error: 'bad_key' });
+  if (req.action === 'hub') return json_({ ok: true, hub: hub_(req.goalpct) });
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return json_({ ok: false, error: 'busy' });
   try {
@@ -85,6 +86,34 @@ function tidy_(o) {
 
 function json_(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ---------- แลกสรุปกับแอปอื่นผ่าน Drive ---------- */
+
+/** ส่งออกเฉพาะเปอร์เซ็นต์ ไม่มียอดเงิน แล้วอ่านสรุปรวม พลาดคืน null ไม่ให้กระทบงานหลัก */
+function hub_(pct) {
+  try {
+    var out = { v: 1, at: new Date().toISOString() };
+    if (typeof pct === 'number' && isFinite(pct)) out.canadaGoalPct = Math.max(0, Math.min(100, Math.floor(pct)));
+    hubFile_('hub_money-app.json', JSON.stringify(out));
+    var x = Drive.Files.get(hubFile_('hub_in_money-app.json'), { alt: 'media' });
+    if (x && x.getDataAsString) x = x.getDataAsString();
+    return typeof x === 'string' ? JSON.parse(x) : x || null;
+  } catch (err) { console.error(err); return null; }
+}
+
+/** รหัสไฟล์ชื่อนี้ที่สคริปต์สร้างไว้ ยังไม่มีก็สร้าง มี text ก็เขียนทับ */
+function hubFile_(name, text) {
+  var f = (Drive.Files.list({ q: "name = '" + name + "' and 'me' in owners and trashed = false", orderBy: 'modifiedTime desc', pageSize: 1, fields: 'files(id)' }).files || [])[0];
+  var blob = Utilities.newBlob(text || '{}', 'application/json', name);
+  if (!f) return Drive.Files.create({ name: name, mimeType: 'application/json' }, blob).id;
+  if (text) Drive.Files.update({}, f.id, blob);
+  return f.id;
+}
+
+/** เปิดในหน้าแก้โค้ดแล้วกด Run หนึ่งครั้ง เพื่ออนุญาตสิทธิ์และสร้างไฟล์ ต้องทำก่อน Deploy */
+function setupHub() {
+  Logger.log(hub_(null) ? 'พร้อมแล้ว' : 'ยังไม่สำเร็จ ดูข้อผิดพลาดด้านบน');
 }
 
 /* ---------- อ่านและเขียนชีต ---------- */
@@ -219,6 +248,7 @@ function state_() {
     goals: clean(read_('goal').filter(function (r) { return r.id && !r.closed; }), ['closed']),
     cats: clean(read_('cat').filter(function (r) { return r.name; }), []),
     fixed: clean(read_('fixed').filter(function (r) { return r.id && !r.closed; }), ['closed']),
+    hub: typeof Drive === 'undefined' ? 0 : 1, // แลกสรุปกับแอปอื่นได้ไหม
     planV: 2, // บอกแอปว่าเก็บเงินเดือนรายเดือนได้
     bank: JSON.parse(PropertiesService.getScriptProperties().getProperty('BANK') || 'null'), // null = ยังไม่เคยตั้ง
     plan: JSON.parse(PropertiesService.getScriptProperties().getProperty('PLAN') || '{}'),
