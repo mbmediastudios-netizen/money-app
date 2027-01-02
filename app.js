@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.6';
+const VERSION = '1.7';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -258,7 +258,7 @@ ${rows.map(r => txRow(r, true)).join('') || '<p class="empty">ยังไม่
 <div class="xs mut">${bankTag(s.bank, d.type, d.name)}${s.date ? `${shortDate(s.date)} ${s.date.slice(11)} น.` : 'ไม่พบวันที่ จะใช้วันเวลาปัจจุบัน'}</div>
 <div class="sm" style="margin-top:8px"><b style="font-weight:600">${esc(d.type === 'ย้ายเงิน' ? 'ย้ายเงิน' : d.cat)}</b> <span class="mut">${d.type === 'ย้ายเงิน' ? 'โอนระหว่างบัญชีคุณ ไม่นับเป็นรายจ่าย' : s.cat ? 'ระบบเลือกให้ แตะแก้ไขถ้าไม่ตรง' : d.type === 'รับ' ? 'เงินเข้าบัญชีคุณ' : 'ยังไม่รู้จักร้านนี้'}</span></div>
 <div class="row" style="margin-top:12px;gap:8px">${ready ? `<button class="btn grow" data-act="slip-ok" data-id="${esc(s.id)}">ยืนยัน</button>` : ''}<button class="btn line ${ready ? '' : 'grow'}" style="${ready ? 'width:88px' : ''}" data-act="slip-edit" data-id="${esc(s.id)}">แก้ไข</button><button class="btn line" style="width:80px" data-act="slip-skip" data-id="${esc(s.id)}">ข้าม</button></div></section>`;
-    }).join('')}${q.filter(s => slipReady(slipDraft(s))).length > 1 ? '<button class="plain" style="width:100%;margin-top:14px;font-weight:600" data-act="slip-all">ยืนยันทั้งหมด</button>' : ''}`);
+    }).join('')}${q.filter(s => slipReady(slipDraft(s))).length > 1 ? '<button class="plain" style="width:100%;margin-top:14px;font-weight:600" data-act="slip-all">ยืนยันทั้งหมด</button>' : ''}`, backTo('slips', 'home'));
   },
   add() {
     const d = V.draft, types = ['จ่าย', 'รับ', 'เก็บ'].concat(d.id || d.slip || accs().length > 1 ? ['ย้ายเงิน'] : []), goals = goalsSorted();
@@ -386,6 +386,8 @@ const draftAmount = () => { const [a, b] = V.draft.v.split('.'); return '฿' + 
 const slipDraft = s => { const type = s.type || 'จ่าย', names = catsOf(type).map(c => c.name); return { type, amount: s.amount || 0, name: (type === 'รับ' ? s.from : s.to) || '', cat: type === 'ย้ายเงิน' ? '' : names.includes(s.cat) ? s.cat : names.includes('อื่น ๆ') ? 'อื่น ๆ' : names[0] || '', date: s.date || now(), ref: s.ref || '', bank: s.bank || '' }; };
 const slipReady = d => d.amount > 0;
 const shopOp = t => t.name && t.cat && (t.type === 'จ่าย' || t.type === 'รับ') ? [{ op: 'shop', row: { name: t.name, type: t.type, cat: t.cat } }] : [];
+// ตรวจครบแล้วปิดหน้าสลิปเอง กลับไปหน้าที่เปิดมา
+const slipsDone = () => S.slips.length ? render() : go(backTo('slips', 'home'));
 function confirmSlips(list) {
   const ops = [], undo = [];
   list.forEach(s => {
@@ -393,7 +395,7 @@ function confirmSlips(list) {
     ops.push({ op: 'tx', row }, { op: 'slip', id: s.id, status: 'ยืนยันแล้ว' });
     undo.push({ op: 'txdel', id: row.id }, { op: 'slip', id: s.id, status: 'รอตรวจ', slip: s });
   });
-  commit(...ops); render(); toast(list.length > 1 ? `ยืนยันแล้ว ${list.length} รายการ` : 'ยืนยันแล้ว', undo);
+  commit(...ops); slipsDone(); toast(list.length > 1 ? `ยืนยันแล้ว ${list.length} รายการ` : 'ยืนยันแล้ว', undo);
 }
 function saveDraft() {
   const d = V.draft, a = round(Number(d.v));
@@ -407,7 +409,7 @@ function saveDraft() {
   else if (d.src === 'จากสลิป') ops.push(...shopOp(row));
   commit(...ops);
   if (!d.slip && !V.q) V.month = row.date.slice(0, 7);
-  go(d.from === 'goal' ? 'savings' : d.from); toast('บันทึกแล้ว');
+  go(d.from === 'goal' ? 'savings' : d.from === 'slips' && !S.slips.length ? backTo('slips', 'home') : d.from); toast('บันทึกแล้ว');
 }
 
 /* ---------- PIN ---------- */
@@ -485,7 +487,7 @@ const ACT = {
   retry: () => { toast('กำลังลองใหม่'); pull(); },
   'slip-ok': d => confirmSlips(S.slips.filter(s => s.id === d.id)),
   'slip-all': () => confirmSlips(S.slips.filter(s => slipReady(slipDraft(s)))),
-  'slip-skip': d => { const s = S.slips.find(x => x.id === d.id); commit({ op: 'slip', id: s.id, status: 'ข้าม' }); render(); toast('ข้ามสลิปนี้แล้ว', [{ op: 'slip', id: s.id, status: 'รอตรวจ', slip: s }]); },
+  'slip-skip': d => { const s = S.slips.find(x => x.id === d.id); commit({ op: 'slip', id: s.id, status: 'ข้าม' }); slipsDone(); toast('ข้ามสลิปนี้แล้ว', [{ op: 'slip', id: s.id, status: 'รอตรวจ', slip: s }]); },
   'slip-edit': d => { const s = S.slips.find(x => x.id === d.id), x = slipDraft(s); openDraft({ ...x, v: String(x.amount), slip: s.id, src: 'จากสลิป' }); },
   'save-more': () => openDraft({ type: 'เก็บ' }),
   'goal-new': () => { V.goal = { isNew: true, id: uid('g'), name: '', target: '', from: V.page === 'add' ? 'add' : 'savings' }; V.page = 'goal'; render(true); },
