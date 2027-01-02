@@ -90,7 +90,7 @@ textarea.input { padding: 12px 14px; min-height: 84px; line-height: 1.45; }
 .meter { height: 18px; margin-top: 8px; border-radius: 6px; background: var(--track); overflow: hidden; } .meter i { display: block; height: 100%; background: var(--main); }
 .goal { display: block; width: 100%; padding: 16px 0 18px; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; }
 .cmp { padding: 9px 0 10px; border-top: 1px solid var(--line); }
-.cmp i { display: block; height: 12px; margin-top: 4px; border-radius: 3px 6px 6px 3px; background: var(--spend); } .cmp i + i { height: 5px; margin-top: 2px; border-radius: 2px; background: var(--prev); }
+.cmp i { display: block; height: 12px; margin-top: 4px; border-radius: 3px 6px 6px 3px; background: var(--spend); } .cmp > i[style*="width"]:not([style="width:0%"]) { min-width: 4px; } .cmp > i + i { height: 5px; margin-top: 2px; border-radius: 2px; background: var(--prev); }
 .key i { display: inline-block; width: 16px; height: 12px; margin-right: 6px; border-radius: 3px; background: var(--spend); } .key i.p { height: 5px; background: var(--prev); vertical-align: 3px; }
 .set { width: 100%; min-height: 62px; padding: 8px 0; border: 0; border-top: 1px solid var(--line); background: none; display: flex; align-items: center; gap: 12px; text-align: left; font-weight: 500; }
 a.set { color: inherit; text-decoration: none; } .set .dot { flex: none; width: 30px; height: 30px; border-radius: 8px; }
@@ -120,3 +120,4 @@ nav .add { width: 54px; height: 54px; justify-self: center; border-radius: 18px;
 .ask { margin-top: 12px; padding: 12px; border: 1px solid var(--spend); border-radius: 14px; } .ask b { font-weight: 600; }
 .tick { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border: 2px solid var(--edge); border-radius: 8px; } [aria-checked=true] .tick { background: var(--main); border-color: var(--main); color: var(--on-main); }
 .icon:disabled { opacity: .3; } .later { opacity: .75; } .later .from { flex: none; width: 76px; text-align: center; font-size: 13px; color: var(--mut); }
+.parts { margin-top: 10px; padding-left: 14px; border-left: 2px solid var(--line); } .parts .row { margin-top: 8px; } .parts i { height: 7px; min-width: 4px; opacity: .75; }

@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.33';
+const VERSION = '1.34';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -109,7 +109,7 @@ async function pull(quiet) {
   if (canDraw() && JSON.stringify(S) + sync.error + queue.length !== before) render();
   spin();
   if (r.ok && (queue.length || sync.again)) pull(); else if (r.ok) {
-    hubSync(); autoPay();
+    hubSync(); autoPay(); fixCats();
     const g = S.goals.find(x => x.id === 'g-safe' && x.name === 'สำรองตกงาน'); // ชื่อเดิมก่อน 1.28
     if (g) { commit({ op: 'goal', row: { ...g, name: 'สำรองโดน Layoff' } }); if (canDraw()) render(); }
   }
@@ -195,6 +195,23 @@ const monthPicker = (k, v) => {
   return `<div class="grid">${[['all', 'ทุกเดือน'], ['from', 'ตั้งแต่เดือน'], ['pick', 'เลือกเดือน']].map(([a, l]) => chip('mo-mode', a, l, a === mode)).join('')}</div>${mode === 'all' ? '' : `<p class="sm mut" style="margin-top:12px">${mode === 'from' ? 'เริ่มเดือนไหน แล้วจ่ายทุกเดือนต่อไป' : 'ติ๊กได้หลายเดือน'}</p><div class="grid" style="margin-top:8px">${ms.map(m => { const p = mode === 'from' ? m >= on[0] : on.includes(m); return chip('mo-tick', m, `${p && mode === 'pick' ? '✓ ' : ''}${mShort(m)}`, p); }).join('')}</div>`}`;
 };
 const fixedSorted = () => S.fixed.slice().sort((a, b) => (a.day || 99) - (b.day || 99) || (a.order ?? 99) - (b.order ?? 99));
+// เดาหมวดจากชื่อร้านหรือชื่อบิล ใช้เมื่อหมวดยังเป็น อื่น ๆ
+const CAT_RULES = [['เดินทาง', /รถไฟฟ้า/], ['บิลค่าน้ำไฟ', /ไฟฟ้า|ประปา|^(ค่า)?(น้ำ|ไฟ)($|\s)|ค่าน้ำ(?!มัน)|ค่าไฟ|เน็ต|โทรศัพท์|มือถือ|ไฟเบอร์|บรอดแบนด์|3bb|\bais\b|เอไอเอส|ทรูมูฟ|\bdtac\b|ดีแทค|internet/i], ['เดินทาง', /อีซี่พาส|easy ?pass|m-flow|\bbts\b|\bmrt\b|ปตท|บางจาก|น้ำมัน|ทางด่วน|แท็กซี่/i], ['ที่พัก', /ค่าเช่า|ผ่อนบ้าน|คอนโด|^(ค่า)?บ้าน$/], ['ของใช้', /แอ็กซ์ตร้า|แม็คโคร|makro|โลตัส|lotus|บิ๊กซี|big ?c|cp all|ซีพี ออลล์|ซี\.?\s?เจ\.?\s?(เอ็กซ์เพรส|มอร์)|\bcj\b/i]];
+const plainCat = c => !c || c === 'อื่น ๆ';
+function guessCat(name) { const c = CAT_RULES.find(x => x[1].test(name || ''))?.[0]; return c && catsOf('จ่าย').some(x => x.name === c) ? c : ''; }
+const billCat = f => plainCat(f.cat) ? guessCat(f.name) : f.cat;
+const withCat = (row, f) => plainCat(row.cat) && (billCat(f) || guessCat(row.name)) ? { ...row, cat: billCat(f) || guessCat(row.name) } : row;
+/** ครั้งเดียว: บิลและสลิปที่ตกไปอยู่ อื่น ๆ ทั้งที่รู้หมวดจากชื่อ */
+function fixCats() {
+  if (get('catFix', 0) || !S.tx.length) return;
+  set('catFix', 1);
+  const of = {}, ops = [], undo = [], put = (op, old, cat) => { ops.push({ op, row: { ...old, cat } }); undo.push({ op, row: old }); };
+  S.fixed.forEach(f => { if (plainCat(f.cat) && billCat(f)) put('fixed', f, billCat(f)); });
+  [...new Set(S.tx.map(t => roundOn(t.date)))].forEach(m => fixedStatus(m).rows.forEach(r => r.hits.forEach(h => { of[h.id] = r.f; })));
+  S.tx.filter(t => t.type === 'จ่าย' && plainCat(t.cat)).forEach(t => { const c = (of[t.id] && billCat(of[t.id])) || guessCat(t.name); if (c) put('tx', t, c); });
+  if (!ops.length) return;
+  commit(...ops); if (canDraw()) { render(); toast(`จัดหมวดให้ใหม่ ${undo.filter(o => o.op === 'tx').length} รายการ`, undo); }
+}
 const plainName = x => String(x || '').toLowerCase().replace(/[\s.,()\-_/]/g, '');
 // ชื่อที่ขึ้นในสลิปของบิล มีได้หลายชื่อ คั่นด้วย |
 const slipNames = f => String(f.slip || '').split('|').map(x => x.trim()).filter(Boolean);
@@ -574,11 +591,19 @@ ${g.isNew ? '' : `<div class="row between" style="margin-top:28px"><h2>เก็
   summary() {
     const fx = fixedStatus(curRound()), m = V.month, pm = prevMonth(m), t = totals(m), p = totals(pm), by = mo => inMonth(mo).filter(x => x.type === 'จ่าย').reduce((a, x) => (a[x.cat] = round((a[x.cat] || 0) + x.amount), a), {});
     const a = by(m), b = by(pm), budget = Object.fromEntries(catsOf('จ่าย').map(c => [c.name, c.budget])), names = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort((x, y) => (a[y] || 0) - (a[x] || 0)), max = Math.max(1, ...Object.values(a), ...Object.values(b)), diff = round(t.out - p.out);
+    // แยกแถบของแต่ละบิลในหมวด ที่เหลือรวมเป็นรายการอื่น
+    const bill = {}; fixedStatus(lateMonth() || !payOn() ? m : roundOn(`${m}-15`)).rows.forEach(r => r.hits.forEach(h => { bill[h.id] = r.f.name; }));
+    const parts = n => {
+      const g = {}; inMonth(m).filter(x => x.type === 'จ่าย' && x.cat === n).forEach(x => { const k = bill[x.id] || ''; g[k] = round((g[k] || 0) + x.amount); });
+      const ks = Object.keys(g).filter(Boolean).sort((x, y) => g[y] - g[x]); if (!ks.length || (ks.length === 1 && !g[''])) return '';
+      if (g['']) ks.push(''); const top = Math.max(...Object.values(g));
+      return `<div class="parts">${ks.map(k => `<div class="row between sm"><span>${esc(k || 'รายการอื่น')}</span><span>${num(g[k])}</span></div><i aria-hidden="true" style="width:${g[k] / top * 100}%"></i>`).join('')}</div>`;
+    };
     return tabPage(`<div class="row between"><h1 class="title">สรุป</h1>${monthPick()}</div><div class="mut" style="margin-top:6px;font-size:15px">ใช้ไป</div>${big(baht(t.out))}
 <div class="mut" style="font-size:15px">${!p.out ? 'ยังไม่มีข้อมูลเดือนก่อนให้เทียบ' : diff > 0 ? `มากกว่าเดือนก่อน ${num(diff)}` : diff < 0 ? `น้อยกว่าเดือนก่อน ${num(diff)}` : 'เท่ากับเดือนก่อน'}</div>
 <button class="set" style="margin-top:14px;border-bottom:1px solid var(--line)" data-go="fixed"><span class="grow">รายจ่ายประจำเดือน<small>${fx.rows.length ? `รวม ${num(fx.total)} · ${fx.left ? `เหลือต้องจ่าย ${num(fx.left)}` : 'รอบนี้จ่ายครบแล้ว'}` : 'รวมบิลทุกเดือน และคำนวณเงินใช้ต่อวัน'}</small></span>${svg(I.next, 18, 2)}</button>
 ${names.length ? `<div class="key row xs mut" style="gap:18px;margin:14px 0 10px"><span><i></i>${MF[+m.slice(5) - 1]}</span><span><i class="p"></i>${MF[+pm.slice(5) - 1]}</span></div>` : ''}
-${names.map(n => { const v = a[n] || 0, w = b[n] || 0, bu = budget[n], over = bu && v > bu; return `<div class="cmp"><div class="row between"><span style="font-weight:500">${esc(n || 'ไม่ระบุหมวด')}</span><span style="font-size:17px;font-weight:600">${num(v)}</span></div><i aria-hidden="true" style="width:${v / max * 100}%"></i><i aria-hidden="true" style="width:${w / max * 100}%"></i><div class="xs ${over ? 'over' : 'mut'}" style="margin-top:4px;${over ? 'font-weight:600' : ''}">${bu ? (over ? `เกินงบ ${num(v - bu)} (งบ ${num(bu)})` : v === bu ? `ตามงบ ${num(bu)}` : `เหลืองบ ${num(bu - v)}`) : `เดือนก่อน ${num(w)}`}</div></div>`; }).join('') || '<p class="empty" style="margin-top:16px">ยังไม่มีรายจ่ายในเดือนนี้</p>'}
+${names.map(n => { const v = a[n] || 0, w = b[n] || 0, bu = budget[n], over = bu && v > bu; return `<div class="cmp"><div class="row between"><span style="font-weight:500">${esc(n || 'ไม่ระบุหมวด')}</span><span style="font-size:17px;font-weight:600">${num(v)}</span></div><i aria-hidden="true" style="width:${v / max * 100}%"></i><i aria-hidden="true" style="width:${w / max * 100}%"></i><div class="xs ${over ? 'over' : 'mut'}" style="margin-top:4px;${over ? 'font-weight:600' : ''}">${bu ? (over ? `เกินงบ ${num(v - bu)} (งบ ${num(bu)})` : v === bu ? `ตามงบ ${num(bu)}` : `เหลืองบ ${num(bu - v)}`) : p.out ? `เดือนก่อน ${num(w)}` : ''}</div>${parts(n)}</div>`; }).join('') || '<p class="empty" style="margin-top:16px">ยังไม่มีรายจ่ายในเดือนนี้</p>'}
 <button class="btn line" style="margin-top:14px" data-go="budget">ตั้งงบรายหมวด</button>`);
   },
   fixed() {
@@ -725,7 +750,7 @@ function confirmSlips(list) {
       const x = tieOps(row, g.f, g.r, g.picked && !learnt[g.f.id]); learnt[g.f.id] = true;
       ops.push(...x.ops.filter(o => !ops.some(p => p.op === 'txdel' && p.id === o.id))); undo.push(...x.undo);
     }
-    ops.push({ op: 'tx', row }, { op: 'slip', id: s.id, status: 'ยืนยันแล้ว' });
+    ops.push({ op: 'tx', row: g?.sure ? withCat(row, g.f) : row }, { op: 'slip', id: s.id, status: 'ยืนยันแล้ว' });
     undo.push({ op: 'txdel', id: row.id }, { op: 'slip', id: s.id, status: 'รอตรวจ', slip: s });
   });
   commit(...ops); slipsDone(); toast((list.length > 1 ? `ยืนยันแล้ว ${list.length} รายการ` : 'ยืนยันแล้ว') + (list.some(s => slipDraft(s).type === 'จ่าย' && slipDraft(s).date.slice(0, 10) === now().slice(0, 10)) ? dayWarn() : ''), undo);
@@ -850,7 +875,7 @@ const ACT = {
     const name = $('#fq-name').value.trim(), a = money($('#fq-amount').value), has = n => catsOf('จ่าย').find(c => c.name === n)?.name;
     if (!name) { $('#fq-name').focus(); return toast('ใส่หัวข้อก่อน'); }
     if (!(a > 0)) { $('#fq-amount').focus(); return toast('ใส่จำนวนเงินเป็นตัวเลข'); }
-    const cat = (/ค่าไฟ|ค่าน้ำ|เน็ต|โทรศัพท์|มือถือ/.test(name) && has('บิลค่าน้ำไฟ')) || (/ค่าเช่า|ผ่อนบ้าน|คอนโด/.test(name) && has('ที่พัก')) || has('อื่น ๆ') || catsOf('จ่าย')[0]?.name || '';
+    const cat = guessCat(name) || has('อื่น ๆ') || catsOf('จ่าย')[0]?.name || '';
     commit({ op: 'fixed', row: { id: fixedId(V.fq?.month), name, amount: a, day: null, cat, slip: '', order: S.fixed.length + 1 } });
     const fm = V.fq?.month; V.fq = fm ? { month: fm } : null; if (fm && fm !== thisMonth()) toast(`เพิ่มแล้ว ${whenText(fm)}`);
     document.activeElement?.blur?.(); render(); $('#fq-name').focus({ preventScroll: true });
@@ -871,12 +896,12 @@ const ACT = {
   'old-no': () => { set('oldNo', [...get('oldNo', []), ...oldBills().map(x => x.t.id)].slice(-100)); render(); toast('จะไม่ถามอีก'); },
   'old-yes': () => {
     const ops = [], undo = [], xs = oldBills().filter(x => x.on);
-    xs.forEach(({ t, g }) => { const x = tieOps(t, g.f, g.r, true); ops.push(...x.ops, { op: 'tx', row: { ...t, note: 'bill:' + g.f.id } }); undo.push({ op: 'txdel', id: t.id }, ...x.undo); });
+    xs.forEach(({ t, g }) => { const x = tieOps(t, g.f, g.r, true); ops.push(...x.ops, { op: 'tx', row: withCat({ ...t, note: 'bill:' + g.f.id }, g.f) }); undo.push({ op: 'txdel', id: t.id }, ...x.undo); });
     commit(...ops); render(); toast(`ใช้ยอดจริงแล้ว ${xs.length} บิล`, undo);
   },
   'ask-yes': d => {
     const t = S.tx.find(x => x.id === d.id), r = fixedStatus(roundOn(t.date)).rows.find(x => x.f.id === d.v); if (!r) return render();
-    const x = tieOps(t, r.f, r, true); commit(...x.ops, { op: 'tx', row: { ...t, note: 'bill:' + d.v } }); if (V.page === 'billPick') go('fixed'); else render();
+    const x = tieOps(t, r.f, r, true); commit(...x.ops, { op: 'tx', row: withCat({ ...t, note: 'bill:' + d.v }, r.f) }); if (V.page === 'billPick') go('fixed'); else render();
     toast(`บิล${r.f.name}จ่ายแล้ว ${num(t.amount)}`, [{ op: 'tx', row: t }, ...x.undo]);
   },
   'ask-no': d => { const t = S.tx.find(x => x.id === d.id); commit({ op: 'tx', row: { ...t, note: 'bill:-' } }); render(); toast('จะไม่ถามรายการนี้อีก', [{ op: 'tx', row: t }]); },
