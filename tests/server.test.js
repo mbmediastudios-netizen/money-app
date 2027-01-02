@@ -283,6 +283,14 @@ test('แลกสรุปกับแอปอื่น: ส่งเฉพา
   assert.equal(s.post({ key: 'x', action: 'hub' }).error, 'bad_key');
 });
 
+test('บิลหักอัตโนมัติ: เก็บธนาคารที่หัก และเติมคอลัมน์ให้ชีตเดิม', () => {
+  const s = makeServer(), key = s.key(), go = row => s.post({ key, action: 'sync', ops: [{ op: 'fixed', row }] }).state;
+  go({ id: 'f1', name: 'เดิม', amount: 10, day: 1, cat: '', slip: '', order: 1 });
+  const g = s.sheets['รายจ่ายประจำ'].g, i = g[0].indexOf('หักอัตโนมัติ'); g.forEach(r => r.splice(i, 1)); assert.equal(g[0].includes('หักอัตโนมัติ'), false);
+  const st = go({ id: 'f2', name: 'ผ่อน', amount: 100, day: 10, cat: '', slip: '', order: 2, auto: 'SCB' });
+  assert.deepEqual(st.fixed.map(f => [f.name, f.auto]), [['เดิม', ''], ['ผ่อน', 'SCB']]); assert.equal(st.autoV, 1);
+});
+
 test('สลิปจ่ายบิล ttb วันที่ 30 ธ.ค. เก็บไว้ให้เลือกเป็นบิล แต่ไม่ขึ้นหน้าตรวจ', () => {
   const s = makeServer(), key = s.key(), slip = d => `จ่ายบิลสำเร็จ\n${d} ธ.ค. 69, 07:18 น.\n7,400.25\nค่าธรรมเนียม 0.00\nttb\nนาย สมชาย ใจดี\nXXX-X-XX111-1\nttb\nttb\nบัตรเครดิต ทีทีบี\n(0000)\nรายละเอียด\nหมายเลขบัตร\n4000-00XX-XXXX-0000\nรหัสอ้างอิง: 2612${d}071800000000`;
   const go = text => s.post({ key, action: 'slip', text }).result;

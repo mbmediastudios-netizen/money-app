@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.31';
+const VERSION = '1.32';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -109,7 +109,7 @@ async function pull(quiet) {
   if (canDraw() && JSON.stringify(S) + sync.error + queue.length !== before) render();
   spin();
   if (r.ok && (queue.length || sync.again)) pull(); else if (r.ok) {
-    hubSync();
+    hubSync(); autoPay();
     const g = S.goals.find(x => x.id === 'g-safe' && x.name === 'สำรองตกงาน'); // ชื่อเดิมก่อน 1.28
     if (g) { commit({ op: 'goal', row: { ...g, name: 'สำรองโดน Layoff' } }); if (canDraw()) render(); }
   }
@@ -226,7 +226,8 @@ function fixedStatus(m) {
   const rows = fs.map(f => { const h = (hits.get(f.id) || []).sort(newest); return { f, hits: h, hit: h[0], real: round(h.reduce((a, t) => a + t.amount, 0)), slip: h.some(t => t.src === 'จากสลิป') }; }), sum = (xs, k) => round(xs.reduce((a, x) => a + k(x), 0));
   return { rows, used, est: sum(rows, x => x.f.amount), total: sum(rows, x => x.hit ? x.real : x.f.amount), left: sum(rows.filter(x => !x.hit), x => x.f.amount), paid: rows.filter(x => x.hit).length };
 }
-const handOnly = (r, t) => r.hits.every(h => h.src === 'จดเอง' && h.id !== t.id); // ยังไม่จ่าย หรือกดเองไว้โดยไม่มีสลิป
+const byHand = h => h.src === 'จดเอง' || h.src === 'หักอัตโนมัติ'; // ยอดที่ยังไม่มีสลิปยืนยัน
+const handOnly = (r, t) => r.hits.every(h => byHand(h) && h.id !== t.id); // ยังไม่จ่าย หรือกดเองไว้โดยไม่มีสลิป
 /** เดาว่ารายจ่ายจากสลิปเป็นบิลไหน sure = ติ๊กให้เลย ไม่ sure = ต้องถาม */
 function billGuess(t, st, taken = new Set()) {
   if (t.type !== 'จ่าย' || !(t.amount > 0) || /^bill:/.test(t.note || '') || isMe(t.name)) return null;
@@ -251,15 +252,22 @@ function billAsks() {
   const st = fixedStatus(curRound()), taken = new Set();
   return inRound(curRound()).filter(t => t.src === 'จากสลิป' && !st.used.has(t.id)).sort(newest).map(t => { const g = billGuess(t, st, taken); if (g) taken.add(g.f.id); return g && { t, ...g }; }).filter(Boolean);
 }
+/** บิลหักบัญชีอัตโนมัติไม่มีสลิป ถึงวันหักแล้วจดให้เองตามยอดที่ตั้ง รหัสคงที่ต่อรอบจึงไม่ซ้ำแม้เปิดหลายเครื่อง */
+function autoPay() {
+  const m = curRound(), no = get('autoNo', []), xs = fixedStatus(m).rows.filter(({ f, hit }) => f.auto && f.day && !hit).map(({ f }) => ({ id: `auto-${m}-${f.id}`, date: `${dueDate(f, m)} 06:00`, type: 'จ่าย', amount: f.amount, cat: f.cat || '', name: f.name, goal: '', src: 'หักอัตโนมัติ', ref: '', note: 'bill:' + f.id, bank: f.auto === '-' ? '' : f.auto })).filter(t => t.date <= now() && !no.includes(t.id) && !S.tx.some(x => x.id === t.id));
+  if (!xs.length) return;
+  commit(...xs.map(row => ({ op: 'tx', row }))); if (canDraw()) { render(); toast(`หักอัตโนมัติ ${xs.map(t => `${t.name} ${num(t.amount)}`).join(', ')}`); }
+}
+const autoText = f => `หักอัตโนมัติ${BANKS[f.auto] ? `จาก${BANKS[f.auto][1]}` : ''}`;
 /** คำสั่งผูกรายจ่ายกับบิล: แทนที่รายการที่กดเองไว้ และจำชื่อผู้รับเมื่อผู้ใช้เป็นคนบอก */
 function tieOps(row, f, r, learn) {
-  const ops = [], undo = [], old = row.src === 'จากสลิป' ? (r?.hits || []).filter(h => h.src === 'จดเอง' && h.id !== row.id) : [], name = (row.name || '').trim().replace(/\|/g, ' ');
+  const ops = [], undo = [], old = row.src === 'จากสลิป' ? (r?.hits || []).filter(h => byHand(h) && h.id !== row.id) : [], name = (row.name || '').trim().replace(/\|/g, ' ');
   old.forEach(h => { ops.push({ op: 'txdel', id: h.id }); undo.push({ op: 'tx', row: h }); });
   const now_ = S.fixed.find(x => x.id === f.id);
   if (learn && row.src === 'จากสลิป' && now_ && plainName(name).length > 2 && billScore(now_, { ...row, note: '' }) < 2) { ops.push({ op: 'fixed', row: { ...now_, slip: [...slipNames(now_), name].slice(-6).join(' | ') } }); undo.push({ op: 'fixed', row: now_ }); }
   return { ops, undo };
 }
-const oldPaid = r => (r?.hits || []).filter(h => h.src === 'จดเอง').reduce((a, h) => round(a + h.amount), 0);
+const oldPaid = r => (r?.hits || []).filter(byHand).reduce((a, h) => round(a + h.amount), 0);
 // อ่านจากช่องที่พิมพ์อยู่เสมอ เพราะการซิงก์อาจเพิ่งทับค่าเดิม
 function readPlan() { const f = k => { const n = money($(`[data-input=plan-${k}]`).value); return n > 0 ? n : 0; }; S.plan = { ...S.plan, income: f('income'), save: f('save') }; }
 const billView = () => V.bm || curRound(); // เดือนที่เปิดดูในหน้าบิล
@@ -492,7 +500,7 @@ function dueCard() {
   const xs = V.month === curMonth() ? dueSoon() : [];
   if (!xs.length) return '';
   const sum = round(xs.reduce((a, x) => a + x.f.amount, 0)), short = accs().length ? round(sum - bankSum()) : null;
-  return `<button class="card bankcard due" data-go="fixed"><span class="row between"><span style="font-weight:600">บิลที่ต้องจ่าย</span>${xs.length > 1 ? `<b style="font-size:20px;font-weight:600">${num(sum)}</b>` : ''}</span>${xs.slice(0, 4).map(({ f, n }) => `<span class="row between" style="margin-top:8px"><span class="grow"><span class="n" style="display:block">${esc(f.name)}</span><span class="xs ${n <= 0 ? 'over' : 'mut'}">${dueText(n)}</span></span><span>${num(f.amount)}</span></span>`).join('')}${xs.length > 4 ? `<span class="xs mut" style="display:block;margin-top:8px">และอีก ${xs.length - 4} บิล</span>` : ''}${short === null ? '' : `<span class="sm ${short > 0 ? 'over' : 'in'}" style="display:block;margin-top:10px;font-weight:500">${short > 0 ? `เงินในธนาคารไม่พอ ขาด ${num(short)}` : 'เงินในธนาคารพอจ่าย'}</span>`}</button>`;
+  return `<button class="card bankcard due" data-go="fixed"><span class="row between"><span style="font-weight:600">บิลที่ต้องจ่าย</span>${xs.length > 1 ? `<b style="font-size:20px;font-weight:600">${num(sum)}</b>` : ''}</span>${xs.slice(0, 4).map(({ f, n }) => `<span class="row between" style="margin-top:8px"><span class="grow"><span class="n" style="display:block">${esc(f.name)}</span><span class="xs ${n <= 0 ? 'over' : 'mut'}">${f.auto ? `${autoText(f)} · ` : ''}${dueText(n)}${f.auto && S.bank.acc[f.auto] && bankBal(f.auto) < f.amount ? ` <b class="over">เงินในบัญชีขาด ${num(round(f.amount - bankBal(f.auto)))}</b>` : ''}</span></span><span>${num(f.amount)}</span></span>`).join('')}${xs.length > 4 ? `<span class="xs mut" style="display:block;margin-top:8px">และอีก ${xs.length - 4} บิล</span>` : ''}${short === null ? '' : `<span class="sm ${short > 0 ? 'over' : 'in'}" style="display:block;margin-top:10px;font-weight:500">${short > 0 ? `เงินในธนาคารไม่พอ ขาด ${num(short)}` : 'เงินในธนาคารพอจ่าย'}</span>`}</button>`;
 }
 function bankCard() {
   const bs = accs();
@@ -579,7 +587,7 @@ ${names.map(n => { const v = a[n] || 0, w = b[n] || 0, bu = budget[n], over = bu
 ${st.rows.length && m <= cur ? `<div class="meter" role="img" aria-label="จ่ายแล้ว ${pc}%"><i style="width:${pc}%"></i></div><div class="row between sm mut" style="margin-top:8px"><span>จ่ายแล้ว ${st.paid} จาก ${st.rows.length}</span><span>${st.left ? `เหลือต้องจ่าย ~${num(st.left)}` : 'จ่ายครบแล้ว'}</span></div>${st.est !== st.total ? `<p class="sm mut" style="margin-top:4px">ประมาณไว้ ${num(st.est)} ${st.total > st.est ? `จริงมากกว่า ${num(st.total - st.est)}` : `จริงน้อยกว่า ${num(st.est - st.total)}`}</p>` : ''}` : ''}
 <div style="margin-top:18px">${st.rows.map(({ f, hit, hits, real, slip }) => {
       const n = !hit && is && f.day ? dayGap(now(), dueDate(f, m)) : 99, only = onlyMonth(f);
-      const text = hit ? `${slip ? 'จากสลิป' : 'กดเอง'}${hits.length > 1 ? ` ${hits.length} รายการ` : ''} ${shortDate(hit.date)}${real !== f.amount ? ` · ประมาณ ${num(f.amount)}` : ''}` : (f.day ? (n < 0 ? `เลยกำหนดวันที่ ${f.day}` : n === 0 ? 'ครบกำหนดวันนี้' : `${only ? 'วันที่' : 'ทุกวันที่'} ${f.day}`) : 'ไม่ได้กำหนดวัน') + (only ? ` · ${only.includes('+') ? esc(whenText(only)) : 'เฉพาะรอบนี้'}` : '');
+      const text = hit ? `${slip ? 'จากสลิป' : hit.src === 'หักอัตโนมัติ' ? 'หักอัตโนมัติ' : 'กดเอง'}${hits.length > 1 ? ` ${hits.length} รายการ` : ''} ${shortDate(hit.date)}${real !== f.amount ? ` · ประมาณ ${num(f.amount)}` : ''}` : (f.day ? (n < 0 ? `เลยกำหนดวันที่ ${f.day}` : n === 0 ? 'ครบกำหนดวันนี้' : `${only ? 'วันที่' : 'ทุกวันที่'} ${f.day}`) : 'ไม่ได้กำหนดวัน') + (f.auto ? ` · ${autoText(f)}` : '') + (only ? ` · ${only.includes('+') ? esc(whenText(only)) : 'เฉพาะรอบนี้'}` : '');
       return `<div class="tx"><button class="grow" style="border:0;background:none;padding:0;text-align:left;min-height:46px" data-act="fixed-edit" data-id="${esc(f.id)}"><span class="n" style="display:block">${esc(f.name)}</span><span class="xs ${n <= 3 ? 'over' : 'mut'}">${text}</span></button><span class="a ${hit ? '' : 'est'}">${hit ? num(real) : `~${num(f.amount)}`}</span>${hit ? `<button class="chip paid" style="width:76px;padding:4px;font-size:14px" data-act="edit" data-id="${esc(hit.id)}" aria-label="จ่ายแล้ว ดูรายการ">${svg('M5 12.5l4.5 4.5L19 7', 12, 3)}จ่ายแล้ว</button>` : `<button class="chip" style="width:76px;padding:4px;font-size:14px" data-act="fixed-pay" data-id="${esc(f.id)}" ${is ? '' : 'hidden'}>จ่ายแล้ว</button>`}</div>`;
     }).join('') + laterBills(m).map(({ f, o }) => `<button class="tx later" data-act="fixed-edit" data-id="${esc(f.id)}"><span class="grow"><span class="n" style="display:block">${esc(f.name)}</span><span class="xs mut">${onlyMonth(f) ? whenText(whenOf(f)) : 'ทุกเดือน'}${f.day ? ` · วันที่ ${f.day}` : ''}</span></span><span class="a est">~${num(f.amount)}</span><span class="from">เริ่ม ${mShort(o)}</span></button>`).join('') || '<p class="empty" style="padding-bottom:12px">พิมพ์หัวข้อกับจำนวนเงินที่ต้องจ่ายทุกเดือน แล้วกดเพิ่ม</p>'}</div>
 ${st.rows.length ? '<p class="xs mut" style="margin-top:10px">ตัวเลขที่มี ~ คือยอดประมาณ เปลี่ยนเป็นยอดจริงเมื่อสลิปเข้า</p>' : ''}
@@ -642,6 +650,7 @@ ${savePlans(r.gap, r.spare, r.save)}
     const f = V.fx;
     return sub('แก้รายจ่ายประจำ', `<label class="field"><span>รายการ</span><input class="input" maxlength="60" value="${esc(f.name)}" data-input="fx-name" placeholder="เช่น ค่าไฟ"></label>
 <div class="row" style="gap:8px;align-items:flex-start"><label class="field grow"><span>ยอดประมาณ (บาท)</span><input class="input" inputmode="decimal" value="${esc(f.amount)}" data-input="fx-amount" placeholder="เช่น 1800"></label><label class="field" style="width:130px"><span>จ่ายวันที่</span><select class="input" data-input="fx-day"><option value="">ไม่กำหนด</option>${Array.from({ length: 31 }, (_, i) => `<option ${+f.day === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label></div>
+<label class="field"><span>จ่ายยังไง</span><select class="input" data-input="fx-auto"><option value="">จ่ายเอง มีสลิป</option>${[...new Set([...accs(), ...(BANKS[f.auto] ? [f.auto] : [])])].map(b => `<option value="${b}" ${f.auto === b ? 'selected' : ''}>หักอัตโนมัติจาก${BANKS[b][1]}</option>`).join('')}<option value="-" ${f.auto === '-' ? 'selected' : ''}>หักอัตโนมัติ ไม่ระบุธนาคาร</option></select></label><p class="sm mut" style="margin-top:6px">หักอัตโนมัติ: ถึงวันแล้วแอปติ๊กจ่ายและหักยอดธนาคารให้เองตามยอดที่ตั้ง</p>
 <div class="field"><span>จ่ายเดือนไหน</span></div>${monthPicker('fx', f.month)}
 <div class="field"><span>หมวด</span></div><div class="grid">${catsOf('จ่าย').map(c => `<button class="chip" data-act="fx-cat" data-v="${esc(c.name)}" aria-pressed="${f.cat === c.name}">${esc(c.name)}</button>`).join('')}</div>
 <label class="field"><span>ชื่อที่ขึ้นในสลิป (ไม่ใส่ก็ได้)</span><input class="input" maxlength="400" value="${esc(f.slip)}" data-input="fx-slip" placeholder="เช่น การไฟฟ้านครหลวง"></label><p class="sm mut" style="margin-top:6px">แอปเติมให้เองเมื่อคุณบอกว่าสลิปไหนคือบิลนี้ มีหลายชื่อคั่นด้วย |</p>
@@ -812,7 +821,7 @@ const ACT = {
     V.draft.v = v; $('#amount').innerHTML = big(draftAmount());
   },
   save: saveDraft,
-  delete: () => { const t = S.tx.find(x => x.id === V.draft.id), from = V.draft.from; commit({ op: 'txdel', id: t.id }, ...(/^pay-/.test(t.id) ? [{ op: 'plan', plan: { ...S.plan, skip: t.id.slice(4) } }] : [])); go(from); toast('ลบแล้ว', [{ op: 'tx', row: t }]); },
+  delete: () => { const t = S.tx.find(x => x.id === V.draft.id), from = V.draft.from; if (/^auto-/.test(t.id)) set('autoNo', [...get('autoNo', []), t.id].slice(-60)); commit({ op: 'txdel', id: t.id }, ...(/^pay-/.test(t.id) ? [{ op: 'plan', plan: { ...S.plan, skip: t.id.slice(4) } }] : [])); go(from); toast('ลบแล้ว', [{ op: 'tx', row: t }]); },
   undo: () => { const u = $('#toast').undo; $('#toast').className = ''; if (u) { commit(...u); render(); } },
   filter: d => { V.f = d.v; render(); },
   refresh: () => pull(),
@@ -879,12 +888,13 @@ const ACT = {
   'fx-save': () => {
     const f = V.fx, a = money(f.amount);
     if (!f.name.trim()) return toast('ใส่ชื่อรายการก่อน'); if (!(a > 0)) return toast('ใส่ยอดเป็นตัวเลข');
+    if (f.auto && !Number(f.day)) return toast('เลือกวันที่หักก่อน'); if (f.auto && get('url', '') && !S.autoV) return toast('ตัวกลางยังไม่รองรับ รอสักครู่แล้วลองใหม่');
     const old = S.fixed.find(x => x.id === f.id), moved = old && whenOf(old) !== (f.month || '');
     if (moved) { // เปลี่ยนเดือน = รหัสใหม่ ย้ายรายการที่จ่ายแล้วตามไปด้วย
       const id = fixedId(f.month); commit({ op: 'fixeddel', id: f.id }, ...S.tx.filter(t => t.note === 'bill:' + f.id).map(t => ({ op: 'tx', row: { ...t, note: 'bill:' + id } }))); f.id = id;
     }
-    commit({ op: 'fixed', row: { id: f.id, name: f.name.trim(), amount: a, day: Number(f.day) || null, cat: f.cat, slip: f.slip.trim(), order: f.order || S.fixed.length + 1 } });
-    go('fixed'); toast('บันทึกแล้ว');
+    commit({ op: 'fixed', row: { id: f.id, name: f.name.trim(), amount: a, day: Number(f.day) || null, cat: f.cat, slip: f.slip.trim(), order: f.order || S.fixed.length + 1, auto: f.auto || '' } });
+    go('fixed'); toast('บันทึกแล้ว'); autoPay();
   },
   'fx-del': () => { const f = S.fixed.find(x => x.id === V.fx.id); commit({ op: 'fixeddel', id: f.id }); go('fixed'); toast('ลบแล้ว', [{ op: 'fixed', row: f }]); },
   'fixed-pay': d => {

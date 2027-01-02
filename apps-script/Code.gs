@@ -13,11 +13,11 @@ var TABS = {
   goal: { name: 'เป้าเงินเก็บ', cols: { id: 'รหัส', name: 'ชื่อเป้า', target: 'ยอดเป้าหมาย', order: 'ลำดับ', closed: 'ปิดแล้ว' } },
   cat: { name: 'หมวดและงบ', cols: { type: 'ประเภท', name: 'หมวด', budget: 'งบต่อเดือน', order: 'ลำดับ' } },
   shop: { name: 'ร้านที่จำไว้', cols: { name: 'ชื่อร้าน', type: 'ประเภท', cat: 'หมวด', at: 'ใช้ล่าสุด' } },
-  fixed: { name: 'รายจ่ายประจำ', create: true, cols: { id: 'รหัส', name: 'รายการ', amount: 'จำนวนเงิน', day: 'วันที่จ่าย', cat: 'หมวด', slip: 'ชื่อในสลิป', order: 'ลำดับ', closed: 'ปิดแล้ว' } }
+  fixed: { name: 'รายจ่ายประจำ', create: true, cols: { id: 'รหัส', name: 'รายการ', amount: 'จำนวนเงิน', day: 'วันที่จ่าย', cat: 'หมวด', slip: 'ชื่อในสลิป', order: 'ลำดับ', closed: 'ปิดแล้ว', auto: 'หักอัตโนมัติ' } }
 };
 var DATE_COLS = { date: 1, at: 1 };
 var NUM_COLS = { amount: 1, target: 1, budget: 1, order: 1, day: 1 };
-var LATER = { bank: 1 }; // คอลัมน์ที่เพิ่มทีหลัง ถ้าชีตยังไม่มีจะเติมให้
+var LATER = { bank: 1, auto: 1 }; // คอลัมน์ที่เพิ่มทีหลัง ถ้าชีตยังไม่มีจะเติมให้
 var WAIT = 'รอตรวจ';
 var TZ = 'Asia/Bangkok';
 var START = '2027-01-01'; // ไม่เก็บสลิปก่อนวันนี้ (1 ม.ค. 2570)
@@ -114,6 +114,7 @@ function hubFile_(name, text) {
 
 /** เปิดในหน้าแก้โค้ดแล้วกด Run หนึ่งครั้ง เพื่ออนุญาตสิทธิ์และสร้างไฟล์ ต้องทำก่อน Deploy */
 function setupHub() {
+  ScriptApp.requireAllScopes(ScriptApp.AuthMode.FULL); // เคยอนุญาตไม่ครบช่อง จะขึ้นหน้าขอใหม่
   Logger.log(hub_(null) ? 'พร้อมแล้ว' : 'ยังไม่สำเร็จ ดูข้อผิดพลาดด้านบน');
 }
 
@@ -252,6 +253,7 @@ function state_() {
     hub: typeof Drive === 'undefined' ? 0 : 1, // แลกสรุปกับแอปอื่นได้ไหม
     // สลิปก่อนวันเริ่มที่อาจเป็นบิลของรอบแรก ให้แอปถามก่อนใช้
     old: read_('slip').filter(function (r) { return r.id && r.type === 'จ่าย' && r.amount > 0 && r.date >= BILL_FROM && r.date < START; }).map(function (r) { return { id: r.id, date: r.date, type: r.type, amount: r.amount, from: r.from, to: r.to, cat: r.cat, ref: r.ref, bank: r.bank }; }),
+    autoV: 1, // เก็บบิลหักบัญชีอัตโนมัติได้
     planV: 2, // บอกแอปว่าเก็บเงินเดือนรายเดือนได้
     bank: JSON.parse(PropertiesService.getScriptProperties().getProperty('BANK') || 'null'), // null = ยังไม่เคยตั้ง
     plan: JSON.parse(PropertiesService.getScriptProperties().getProperty('PLAN') || '{}'),
