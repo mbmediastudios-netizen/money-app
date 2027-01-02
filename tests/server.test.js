@@ -335,3 +335,9 @@ test('สลิป SCB ที่บอกปลายทางด้วยโล
   assert.equal(go(scb('0ddddddddddddddd', 'x-6785', 'นาย คนอื่น ทดสอบ')).bank, 'SCB'); // คนอื่นที่เลขท้ายบังเอิญตรง
   s.props.PARSER = '9'; assert.equal(s.post({ key, action: 'sync' }).state.tx[0].bank, 'SCB>KBANK'); // รายการเดิมถูกแก้ให้
 });
+
+test('หนี้สิน: เก็บเฉพาะค่าที่ถูกต้อง', () => {
+  const s = makeServer(), key = s.key(), d = { id: 'd-1', name: 'กู้', kind: 'loan', full: 1000, left: 500, at: '2027-01-02 10:00', rate: 6.5, pay: 100, bill: 'm2027-02+2027-03-f1' };
+  const got = s.post({ key, action: 'sync', ops: [{ op: 'plan', plan: { income: 1, save: 0, debts: [{ ...d, z: 1 }, { ...d, id: '<b>' }, { ...d, at: 'x' }] } }] }).state.plan.debts;
+  assert.deepEqual(JSON.parse(JSON.stringify(got)), [d]);
+});
