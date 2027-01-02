@@ -310,3 +310,9 @@ test('สลิปกรุงไทยจ่ายค่าน้ำ: ไม่
     assert.deepEqual([x.amount, x.date, x.type, x.to, x.bank], [125.25, '2027-01-02 00:39', 'จ่าย', 'การประปานครหลวง (กปน.)', 'KTB']);
   }));
 });
+
+test('ตั้งชื่อหมวดใหม่: เก็บชื่อที่แสดงแยก ชื่อเดิมและงบไม่เปลี่ยน', () => {
+  const s = makeServer(), key = s.key(), go = row => s.post({ key, action: 'sync', ops: [{ op: 'cat', row }] }).state.cats.find(c => c.type === 'จ่าย' && c.name === 'อาหาร');
+  go({ type: 'จ่าย', name: 'อาหาร', budget: 500 }); const c = go({ type: 'จ่าย', name: 'อาหาร', label: 'กินข้าว' });
+  assert.deepEqual([c.label, c.budget], ['กินข้าว', 500]); assert.equal(s.sheets['หมวดและงบ'].g.filter(r => r[1] === 'อาหาร').length, 1);
+});

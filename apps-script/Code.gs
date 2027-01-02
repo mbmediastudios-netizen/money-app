@@ -11,13 +11,13 @@ var TABS = {
   tx: { name: 'รายการ', cols: { id: 'รหัส', date: 'วันเวลา', type: 'ประเภท', amount: 'จำนวนเงิน', cat: 'หมวด', name: 'ชื่อร้าน', goal: 'เป้าเงินเก็บ', src: 'ที่มา', ref: 'เลขอ้างอิงสลิป', note: 'หมายเหตุ', at: 'แก้ไขล่าสุด', del: 'ลบแล้ว', bank: 'ธนาคาร' } },
   slip: { name: 'สลิปรอตรวจ', cols: { id: 'รหัส', at: 'รับเข้าเมื่อ', date: 'วันเวลาในสลิป', type: 'ประเภท', amount: 'จำนวนเงิน', from: 'ผู้โอน', to: 'ผู้รับ', cat: 'หมวดที่เดา', ref: 'เลขอ้างอิงสลิป', text: 'ข้อความที่อ่านได้', status: 'สถานะ', bank: 'ธนาคาร' } },
   goal: { name: 'เป้าเงินเก็บ', cols: { id: 'รหัส', name: 'ชื่อเป้า', target: 'ยอดเป้าหมาย', order: 'ลำดับ', closed: 'ปิดแล้ว' } },
-  cat: { name: 'หมวดและงบ', cols: { type: 'ประเภท', name: 'หมวด', budget: 'งบต่อเดือน', order: 'ลำดับ' } },
+  cat: { name: 'หมวดและงบ', cols: { type: 'ประเภท', name: 'หมวด', budget: 'งบต่อเดือน', order: 'ลำดับ', label: 'ชื่อที่แสดง' } },
   shop: { name: 'ร้านที่จำไว้', cols: { name: 'ชื่อร้าน', type: 'ประเภท', cat: 'หมวด', at: 'ใช้ล่าสุด' } },
   fixed: { name: 'รายจ่ายประจำ', create: true, cols: { id: 'รหัส', name: 'รายการ', amount: 'จำนวนเงิน', day: 'วันที่จ่าย', cat: 'หมวด', slip: 'ชื่อในสลิป', order: 'ลำดับ', closed: 'ปิดแล้ว', auto: 'หักอัตโนมัติ' } }
 };
 var DATE_COLS = { date: 1, at: 1 };
 var NUM_COLS = { amount: 1, target: 1, budget: 1, order: 1, day: 1 };
-var LATER = { bank: 1, auto: 1 }; // คอลัมน์ที่เพิ่มทีหลัง ถ้าชีตยังไม่มีจะเติมให้
+var LATER = { bank: 1, auto: 1, label: 1 }; // คอลัมน์ที่เพิ่มทีหลัง ถ้าชีตยังไม่มีจะเติมให้
 var WAIT = 'รอตรวจ';
 var TZ = 'Asia/Bangkok';
 var START = '2027-01-01'; // ไม่เก็บสลิปก่อนวันนี้ (1 ม.ค. 2570)

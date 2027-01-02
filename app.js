@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.34';
+const VERSION = '1.35';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -197,14 +197,21 @@ const monthPicker = (k, v) => {
 const fixedSorted = () => S.fixed.slice().sort((a, b) => (a.day || 99) - (b.day || 99) || (a.order ?? 99) - (b.order ?? 99));
 // เดาหมวดจากชื่อร้านหรือชื่อบิล ใช้เมื่อหมวดยังเป็น อื่น ๆ
 const CAT_RULES = [['เดินทาง', /รถไฟฟ้า/], ['บิลค่าน้ำไฟ', /ไฟฟ้า|ประปา|^(ค่า)?(น้ำ|ไฟ)($|\s)|ค่าน้ำ(?!มัน)|ค่าไฟ|เน็ต|โทรศัพท์|มือถือ|ไฟเบอร์|บรอดแบนด์|3bb|\bais\b|เอไอเอส|ทรูมูฟ|\bdtac\b|ดีแทค|internet/i], ['เดินทาง', /อีซี่พาส|easy ?pass|m-flow|\bbts\b|\bmrt\b|ปตท|บางจาก|น้ำมัน|ทางด่วน|แท็กซี่/i], ['ที่พัก', /ค่าเช่า|ผ่อนบ้าน|คอนโด|^(ค่า)?บ้าน$/], ['ของใช้', /แอ็กซ์ตร้า|แม็คโคร|makro|โลตัส|lotus|บิ๊กซี|big ?c|cp all|ซีพี ออลล์|ซี\.?\s?เจ\.?\s?(เอ็กซ์เพรส|มอร์)|\bcj\b/i]];
+// ชื่อบิลบอกหมวดได้ละเอียดกว่าชื่อร้าน ใช้กับบิลประจำเท่านั้น
+const BILL_RULES = [['หนี้และผ่อน', /บัตรเครดิต|เงินกู้|สินเชื่อ|กยศ|ผ่อน(?!บ้าน)/], ['ครอบครัว', /พ่อ|แม่|ลูก|ครอบครัว|เนอ.{0,2}เซอ|เนอส|โรงเรียน|ค่าเทอม/]];
+const NEW_CATS = BILL_RULES.map(x => x[0]);
+// ชื่อหมวดที่แสดง แยกจากชื่อที่ใช้เก็บข้อมูล จึงเปลี่ยนได้โดยข้อมูลเดิมไม่ขยับ
+const LABELS = { 'บิลค่าน้ำไฟ': 'น้ำ ไฟ เน็ต', 'อื่น ๆ': 'ใช้จ่ายทั่วไป' };
+const catLabel = (name, type = 'จ่าย') => S.cats.find(c => c.type === type && c.name === name)?.label || (type === 'จ่าย' && LABELS[name]) || name || '';
 const plainCat = c => !c || c === 'อื่น ๆ';
-function guessCat(name) { const c = CAT_RULES.find(x => x[1].test(name || ''))?.[0]; return c && catsOf('จ่าย').some(x => x.name === c) ? c : ''; }
-const billCat = f => plainCat(f.cat) ? guessCat(f.name) : f.cat;
+function guessCat(name, bill) { const c = (CAT_RULES.find(x => x[1].test(name || '')) || (bill && BILL_RULES.find(x => x[1].test(name || ''))))?.[0]; return c && catsOf('จ่าย').some(x => x.name === c) ? c : ''; }
+const billCat = f => plainCat(f.cat) ? guessCat(f.name, true) : f.cat;
 const withCat = (row, f) => plainCat(row.cat) && (billCat(f) || guessCat(row.name)) ? { ...row, cat: billCat(f) || guessCat(row.name) } : row;
 /** ครั้งเดียว: บิลและสลิปที่ตกไปอยู่ อื่น ๆ ทั้งที่รู้หมวดจากชื่อ */
 function fixCats() {
-  if (get('catFix', 0) || !S.tx.length) return;
-  set('catFix', 1);
+  if (get('catFix', 0) >= 2 || !S.tx.length) return;
+  set('catFix', 2);
+  const add = NEW_CATS.filter(n => !catsOf('จ่าย').some(c => c.name === n)); if (add.length) commit(...add.map((name, i) => ({ op: 'cat', row: { type: 'จ่าย', name, budget: null, order: catsOf('จ่าย').length + 1 + i } })));
   const of = {}, ops = [], undo = [], put = (op, old, cat) => { ops.push({ op, row: { ...old, cat } }); undo.push({ op, row: old }); };
   S.fixed.forEach(f => { if (plainCat(f.cat) && billCat(f)) put('fixed', f, billCat(f)); });
   [...new Set(S.tx.map(t => roundOn(t.date)))].forEach(m => fixedStatus(m).rows.forEach(r => r.hits.forEach(h => { of[h.id] = r.f; })));
@@ -392,8 +399,8 @@ const bankTag = (v, type, name) => { // v = 'ผู้โอน>ผู้รั�
   return a || b ? `<span class="banks">${a}${a && b ? '<span role="img" aria-label="ไปยัง">→</span>' : ''}${b}</span>` : '';
 };
 function txRow(t, withDate) {
-  const label = t.type === 'เก็บ' ? (t.amount < 0 ? 'ถอนจากเงินเก็บ' : 'เงินเก็บ') : t.type === 'ย้ายเงิน' ? 'ย้ายเงิน' : t.cat;
-  return `<button class="tx" data-act="edit" data-id="${esc(t.id)}"><span class="grow"><span class="n" style="display:block">${esc(t.name || t.cat || t.type)}</span><span class="xs mut">${bankTag(t.bank, t.type, t.name)}<span class="meta">${[label, withDate ? `${shortDate(t.date)} ${t.date.slice(11)}` : t.date.slice(11), t.bank ? '' : t.src].filter(Boolean).map(esc).join(' · ')}</span></span></span><span class="a ${t.type === 'รับ' ? 'in' : ''}">${amt(t)}</span></button>`;
+  const label = t.type === 'เก็บ' ? (t.amount < 0 ? 'ถอนจากเงินเก็บ' : 'เงินเก็บ') : t.type === 'ย้ายเงิน' ? 'ย้ายเงิน' : catLabel(t.cat, t.type);
+  return `<button class="tx" data-act="edit" data-id="${esc(t.id)}"><span class="grow"><span class="n" style="display:block">${esc(t.name || catLabel(t.cat, t.type) || t.type)}</span><span class="xs mut">${bankTag(t.bank, t.type, t.name)}<span class="meta">${[label, withDate ? `${shortDate(t.date)} ${t.date.slice(11)}` : t.date.slice(11), t.bank ? '' : t.src].filter(Boolean).map(esc).join(' · ')}</span></span></span><span class="a ${t.type === 'รับ' ? 'in' : ''}">${amt(t)}</span></button>`;
 }
 const newest = (a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id);
 function notice() {
@@ -559,14 +566,14 @@ ${rows.map(r => txRow(r, true)).join('') || '<p class="empty">ยังไม่
       const d = slipDraft(s), ready = slipReady(d), g = bills.get(s.id), rows = d.type === 'จ่าย' ? fixedStatus(roundOn(d.date)).rows : [], o = g?.sure ? oldPaid(g.r) : 0;
       return `<section class="card"><div class="row between" style="align-items:baseline"><h2 style="overflow-wrap:anywhere">${esc(d.name || 'ไม่พบชื่อ')}</h2><span class="${d.type === 'รับ' ? 'in' : ''}" style="font-size:24px;font-weight:600;white-space:nowrap">${d.amount ? amt(d) : 'ไม่พบยอด'}</span></div>
 <div class="xs mut">${bankTag(s.bank, d.type, d.name)}${s.date ? `${shortDate(s.date)} ${s.date.slice(11)} น.` : 'ไม่พบวันที่ จะใช้วันเวลาปัจจุบัน'}</div>
-<div class="sm" style="margin-top:8px"><b style="font-weight:600">${esc(d.type === 'ย้ายเงิน' ? 'ย้ายเงิน' : d.cat)}</b> <span class="mut">${d.type === 'ย้ายเงิน' ? 'โอนระหว่างบัญชีคุณ ไม่นับเป็นรายจ่าย' : s.cat ? 'ระบบเลือกให้ แตะแก้ไขถ้าไม่ตรง' : d.type === 'รับ' ? 'เงินเข้าบัญชีคุณ' : 'ยังไม่รู้จักร้านนี้'}</span></div>
+<div class="sm" style="margin-top:8px"><b style="font-weight:600">${esc(d.type === 'ย้ายเงิน' ? 'ย้ายเงิน' : catLabel(d.cat, d.type))}</b> <span class="mut">${d.type === 'ย้ายเงิน' ? 'โอนระหว่างบัญชีคุณ ไม่นับเป็นรายจ่าย' : s.cat ? 'ระบบเลือกให้ แตะแก้ไขถ้าไม่ตรง' : d.type === 'รับ' ? 'เงินเข้าบัญชีคุณ' : 'ยังไม่รู้จักร้านนี้'}</span></div>
 ${g && !g.sure ? `<div class="ask"><b>ใช่บิล${esc(g.f.name)}ไหม</b> <span class="sm mut">ประมาณไว้ ${num(g.f.amount)}</span><div class="row" style="gap:8px;margin-top:8px"><button class="chip grow" data-act="sb" data-id="${esc(s.id)}" data-v="${esc(g.f.id)}">ใช่ จำไว้เลย</button><button class="chip" style="width:96px" data-act="sb" data-id="${esc(s.id)}" data-v="-">ไม่ใช่</button></div></div>` : ''}${g && !g.sure ? '' : billSelect(rows, g?.sure ? g.f.id : '', `data-change="slip-bill" data-id="${esc(s.id)}"`)}${g?.sure ? `<p class="xs mut" style="margin-top:6px">ยืนยันแล้วบิล${esc(g.f.name)}จะขึ้นว่าจ่ายแล้ว${o ? ` แทนที่กดเองไว้ ${num(o)}` : ''}</p>` : ''}
 <div class="row" style="margin-top:12px;gap:8px">${ready ? `<button class="btn grow" data-act="slip-ok" data-id="${esc(s.id)}">ยืนยัน</button>` : ''}<button class="btn line ${ready ? '' : 'grow'}" style="${ready ? 'width:88px' : ''}" data-act="slip-edit" data-id="${esc(s.id)}">แก้ไข</button><button class="btn line" style="width:80px" data-act="slip-skip" data-id="${esc(s.id)}">ข้าม</button></div></section>`;
     }).join('')}${q.filter(s => slipReady(slipDraft(s))).length > 1 ? '<button class="plain" style="width:100%;margin-top:14px;font-weight:600" data-act="slip-all">ยืนยันทั้งหมด</button>' : ''}`, backTo('slips', 'home'));
   },
   add() {
     const d = V.draft, types = ['จ่าย', 'รับ', 'เก็บ'].concat(d.id || d.slip || accs().length > 1 ? ['ย้ายเงิน'] : []), goals = goalsSorted();
-    const opts = d.type === 'เก็บ' ? goals.map(g => [g.id, g.name, d.goal === g.id]) : d.type === 'ย้ายเงิน' ? [] : catsOf(d.type).map(c => [c.name, c.name, d.cat === c.name]);
+    const opts = d.type === 'เก็บ' ? goals.map(g => [g.id, g.name, d.goal === g.id]) : d.type === 'ย้ายเงิน' ? [] : catsOf(d.type).map(c => [c.name, catLabel(c.name, d.type), d.cat === c.name]);
     return sub(d.id ? 'แก้รายการ' : d.slip ? 'แก้สลิป' : d.out ? 'ถอนเงินเก็บ' : d.bill ? 'บันทึกว่าจ่ายบิลแล้ว' : 'จดรายการ', `${d.out ? '' : `<div class="seg">${types.map(t => `<button data-act="type" data-v="${t}" aria-pressed="${d.type === t}">${t}</button>`).join('')}</div>`}
 <div id="amount" aria-live="polite" style="text-align:center;margin-top:10px">${big(draftAmount())}</div>
 <input class="input" style="margin-top:6px" maxlength="80" aria-label="ชื่อร้านหรือบันทึก" placeholder="ชื่อร้าน (ไม่ใส่ก็ได้)" value="${esc(d.name)}" data-input="name"><input class="input" style="margin-top:8px" type="datetime-local" aria-label="วันเวลา" value="${d.date.replace(' ', 'T')}" data-input="date">${bankPick(d)}${d.type === 'จ่าย' ? (x => billSelect(x.st.rows, x.id, 'data-change="draft-bill"'))(draftBill(d)) : ''}
@@ -603,7 +610,7 @@ ${g.isNew ? '' : `<div class="row between" style="margin-top:28px"><h2>เก็
 <div class="mut" style="font-size:15px">${!p.out ? 'ยังไม่มีข้อมูลเดือนก่อนให้เทียบ' : diff > 0 ? `มากกว่าเดือนก่อน ${num(diff)}` : diff < 0 ? `น้อยกว่าเดือนก่อน ${num(diff)}` : 'เท่ากับเดือนก่อน'}</div>
 <button class="set" style="margin-top:14px;border-bottom:1px solid var(--line)" data-go="fixed"><span class="grow">รายจ่ายประจำเดือน<small>${fx.rows.length ? `รวม ${num(fx.total)} · ${fx.left ? `เหลือต้องจ่าย ${num(fx.left)}` : 'รอบนี้จ่ายครบแล้ว'}` : 'รวมบิลทุกเดือน และคำนวณเงินใช้ต่อวัน'}</small></span>${svg(I.next, 18, 2)}</button>
 ${names.length ? `<div class="key row xs mut" style="gap:18px;margin:14px 0 10px"><span><i></i>${MF[+m.slice(5) - 1]}</span><span><i class="p"></i>${MF[+pm.slice(5) - 1]}</span></div>` : ''}
-${names.map(n => { const v = a[n] || 0, w = b[n] || 0, bu = budget[n], over = bu && v > bu; return `<div class="cmp"><div class="row between"><span style="font-weight:500">${esc(n || 'ไม่ระบุหมวด')}</span><span style="font-size:17px;font-weight:600">${num(v)}</span></div><i aria-hidden="true" style="width:${v / max * 100}%"></i><i aria-hidden="true" style="width:${w / max * 100}%"></i><div class="xs ${over ? 'over' : 'mut'}" style="margin-top:4px;${over ? 'font-weight:600' : ''}">${bu ? (over ? `เกินงบ ${num(v - bu)} (งบ ${num(bu)})` : v === bu ? `ตามงบ ${num(bu)}` : `เหลืองบ ${num(bu - v)}`) : p.out ? `เดือนก่อน ${num(w)}` : ''}</div>${parts(n)}</div>`; }).join('') || '<p class="empty" style="margin-top:16px">ยังไม่มีรายจ่ายในเดือนนี้</p>'}
+${names.map(n => { const v = a[n] || 0, w = b[n] || 0, bu = budget[n], over = bu && v > bu; return `<div class="cmp"><div class="row between"><button class="catname" data-act="cat-name" data-v="${esc(n)}" ${n ? '' : 'disabled'} aria-label="${esc(catLabel(n) || 'ไม่ระบุหมวด')} แตะเพื่อเปลี่ยนชื่อ">${esc(catLabel(n) || 'ไม่ระบุหมวด')}${n ? svg('M4 20h4L19 9l-4-4L4 16zM13 7l4 4', 14, 2) : ''}</button><span style="font-size:17px;font-weight:600">${num(v)}</span></div><i aria-hidden="true" style="width:${v / max * 100}%"></i><i aria-hidden="true" style="width:${w / max * 100}%"></i><div class="xs ${over ? 'over' : 'mut'}" style="margin-top:4px;${over ? 'font-weight:600' : ''}">${bu ? (over ? `เกินงบ ${num(v - bu)} (งบ ${num(bu)})` : v === bu ? `ตามงบ ${num(bu)}` : `เหลืองบ ${num(bu - v)}`) : p.out ? `เดือนก่อน ${num(w)}` : ''}</div>${parts(n)}</div>`; }).join('') || '<p class="empty" style="margin-top:16px">ยังไม่มีรายจ่ายในเดือนนี้</p>'}
 <button class="btn line" style="margin-top:14px" data-go="budget">ตั้งงบรายหมวด</button>`);
   },
   fixed() {
@@ -638,7 +645,7 @@ ${bs.length ? `<label class="field"><span class="${lost ? 'over' : ''}">พร�
     return sub(BANKS[b][1], `${a ? `<div style="margin-top:14px">${bankOne(b)}</div>${big(baht(bankBal(b)))}` : ''}
 <label class="field"><span>${a ? 'ปรับให้ตรงกับยอดจริงตอนนี้' : 'ยอดเงินในแอปธนาคารตอนนี้'}</span><input class="input" inputmode="decimal" data-input="bk-bal" value="${esc(V.bk.bal)}" placeholder="เช่น 5000"></label>
 <button class="btn" style="margin-top:12px" data-act="bank-save">บันทึกยอด</button><p class="xs mut" style="margin-top:8px">รายการก่อนเวลาที่กดบันทึกจะไม่ถูกหักซ้ำ เพราะยอดนี้รวมไว้แล้ว</p>
-${a ? `<h2 style="margin:26px 0 8px">หลังตั้งยอด</h2>${tx.map(t => { const m = bankMove(t, b); return `<div class="tx"><span class="grow"><span class="n" style="display:block">${esc(t.name || t.cat || t.type)}</span><span class="xs mut">${t.type} · ${shortDate(t.date)} ${t.date.slice(11)}</span></span><span class="a ${m > 0 ? 'in' : ''}">${m > 0 ? '+' : m < 0 ? '−' : ''}${num(m)}</span></div>`; }).join('') || '<p class="empty">ยังไม่มีเงินเข้าออก</p>'}<button class="btn warn" style="margin-top:18px" data-act="bank-del">เอาธนาคารนี้ออก</button>` : ''}`, 'banks');
+${a ? `<h2 style="margin:26px 0 8px">หลังตั้งยอด</h2>${tx.map(t => { const m = bankMove(t, b); return `<div class="tx"><span class="grow"><span class="n" style="display:block">${esc(t.name || catLabel(t.cat, t.type) || t.type)}</span><span class="xs mut">${t.type} · ${shortDate(t.date)} ${t.date.slice(11)}</span></span><span class="a ${m > 0 ? 'in' : ''}">${m > 0 ? '+' : m < 0 ? '−' : ''}${num(m)}</span></div>`; }).join('') || '<p class="empty">ยังไม่มีเงินเข้าออก</p>'}<button class="btn warn" style="margin-top:18px" data-act="bank-del">เอาธนาคารนี้ออก</button>` : ''}`, 'banks');
   },
   canada() {
     const r = canadaPlan(), { c, w, g } = r, line = (l, v) => `<div class="row between" style="margin-top:8px"><span>${l}</span><span>${v}</span></div>`;
@@ -677,7 +684,7 @@ ${savePlans(r.gap, r.spare, r.save)}
 <div class="row" style="gap:8px;align-items:flex-start"><label class="field grow"><span>ยอดประมาณ (บาท)</span><input class="input" inputmode="decimal" value="${esc(f.amount)}" data-input="fx-amount" placeholder="เช่น 1800"></label><label class="field" style="width:130px"><span>จ่ายวันที่</span><select class="input" data-input="fx-day"><option value="">ไม่กำหนด</option>${Array.from({ length: 31 }, (_, i) => `<option ${+f.day === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label></div>
 <label class="field"><span>จ่ายยังไง</span><select class="input" data-input="fx-auto"><option value="">จ่ายเอง มีสลิป</option>${[...new Set([...accs(), ...(BANKS[f.auto] ? [f.auto] : [])])].map(b => `<option value="${b}" ${f.auto === b ? 'selected' : ''}>หักอัตโนมัติจาก${BANKS[b][1]}</option>`).join('')}<option value="-" ${f.auto === '-' ? 'selected' : ''}>หักอัตโนมัติ ไม่ระบุธนาคาร</option></select></label><p class="sm mut" style="margin-top:6px">หักอัตโนมัติ: ถึงวันแล้วแอปติ๊กจ่ายและหักยอดธนาคารให้เองตามยอดที่ตั้ง</p>
 <div class="field"><span>จ่ายเดือนไหน</span></div>${monthPicker('fx', f.month)}
-<div class="field"><span>หมวด</span></div><div class="grid">${catsOf('จ่าย').map(c => `<button class="chip" data-act="fx-cat" data-v="${esc(c.name)}" aria-pressed="${f.cat === c.name}">${esc(c.name)}</button>`).join('')}</div>
+<div class="field"><span>หมวด</span></div><div class="grid">${catsOf('จ่าย').map(c => `<button class="chip" data-act="fx-cat" data-v="${esc(c.name)}" aria-pressed="${f.cat === c.name}">${esc(catLabel(c.name))}</button>`).join('')}</div>
 <label class="field"><span>ชื่อที่ขึ้นในสลิป (ไม่ใส่ก็ได้)</span><input class="input" maxlength="400" value="${esc(f.slip)}" data-input="fx-slip" placeholder="เช่น การไฟฟ้านครหลวง"></label><p class="sm mut" style="margin-top:6px">แอปเติมให้เองเมื่อคุณบอกว่าสลิปไหนคือบิลนี้ มีหลายชื่อคั่นด้วย |</p>
 <button class="btn" style="margin-top:18px" data-act="fx-save">บันทึก</button><button class="btn warn" style="margin-top:10px" data-act="fx-del">ลบรายการนี้</button>`, 'fixed');
   },
@@ -710,7 +717,7 @@ ${on ? '<div class="row" style="gap:8px;margin-top:14px"><button class="btn line
     return sub('ชื่อบัญชีของฉัน', `<p style="margin-top:12px">ใส่ชื่อ นามสกุล แบบที่ขึ้นในสลิป บรรทัดละชื่อ ถ้าบางธนาคารแสดงเป็นภาษาอังกฤษ ให้ใส่เพิ่มอีกบรรทัด</p><label class="field"><span>ชื่อ</span><textarea class="input" id="me" placeholder="สมชาย ใจดี&#10;Somchai Jaidee">${esc(S.me.join('\n'))}</textarea></label><button class="btn" style="margin-top:16px" data-act="me-save">บันทึก</button><p class="sm mut" style="margin-top:12px">มีผลกับสลิปที่รอตรวจอยู่และสลิปใหม่</p>`, backTo('me', 'settings'));
   },
   budget() {
-    return sub('งบและหมวด', `<p style="margin-top:12px">งบต่อเดือน เว้นว่างได้ถ้าไม่ต้องการตั้ง</p>${catsOf('จ่าย').map((c, i) => `<label class="set"><span class="grow">${esc(c.name)}</span><input class="input" style="width:132px;text-align:right" inputmode="decimal" data-budget="${i}" value="${c.budget || ''}" placeholder="ไม่ตั้ง"></label>`).join('')}<button class="btn" style="margin-top:12px" data-act="budget-save">บันทึกงบ</button>
+    return sub('งบและหมวด', `<p style="margin-top:12px">งบต่อเดือน เว้นว่างได้ถ้าไม่ต้องการตั้ง</p>${catsOf('จ่าย').map((c, i) => `<label class="set"><span class="grow">${esc(catLabel(c.name))}</span><input class="input" style="width:132px;text-align:right" inputmode="decimal" data-budget="${i}" value="${c.budget || ''}" placeholder="ไม่ตั้ง"></label>`).join('')}<button class="btn" style="margin-top:12px" data-act="budget-save">บันทึกงบ</button>
 <h2 style="margin-top:32px">เพิ่มหมวด</h2><div class="seg">${['จ่าย', 'รับ'].map(t => `<button data-act="cat-type" data-v="${t}" aria-pressed="${(V.catType || 'จ่าย') === t}">${t}</button>`).join('')}</div><div class="row" style="gap:8px;margin-top:10px"><input class="input grow" id="newcat" maxlength="24" aria-label="ชื่อหมวดใหม่" placeholder="ชื่อหมวดใหม่"><button class="btn line" style="width:88px" data-act="cat-add">เพิ่ม</button></div>`, backTo('budget', 'settings'));
   }
 };
@@ -723,7 +730,7 @@ function eta(g, h) {
 }
 function listRows() {
   const q = V.q.trim().toLowerCase(), goal = Object.fromEntries(S.goals.map(g => [g.id, g.name]));
-  const rows = (q ? S.tx : inMonth(V.month)).filter(t => (V.f === 'ทั้งหมด' || t.type === V.f) && (!q || [t.name, t.cat, t.type, goal[t.goal], t.amount, num(t.amount)].join(' ').toLowerCase().includes(q))).sort(newest).slice(0, 300);
+  const rows = (q ? S.tx : inMonth(V.month)).filter(t => (V.f === 'ทั้งหมด' || t.type === V.f) && (!q || [t.name, t.cat, catLabel(t.cat, t.type), t.type, goal[t.goal], t.amount, num(t.amount)].join(' ').toLowerCase().includes(q))).sort(newest).slice(0, 300);
   let day = null;
   return (q ? '<p class="xs mut" style="margin-top:10px">ค้นหาจากทุกเดือน</p>' : '') + (rows.map(t => { const d = t.date.slice(0, 10), h = d !== day ? `<h2 class="day">${dayName(t.date)}</h2>` : ''; day = d; return h + txRow(t); }).join('') || `<p class="empty" style="margin-top:14px">${q ? 'ไม่พบรายการนี้ ลองใช้คำอื่น' : 'ยังไม่มีรายการ'}</p>`);
 }
@@ -868,6 +875,12 @@ const ACT = {
     if (g.from === 'add') V.draft.goal = g.id;
     go(g.from); toast('บันทึกเป้าแล้ว');
   },
+  'cat-name': d => {
+    const old = catLabel(d.v), v = prompt('ชื่อหัวข้อ', old), c = S.cats.find(x => x.type === 'จ่าย' && x.name === d.v) || { type: 'จ่าย', name: d.v, budget: null, order: catsOf('จ่าย').length + 1 };
+    if (v === null) return; const label = v.trim().slice(0, 24);
+    if (!label || label === old) return; if (catsOf('จ่าย').some(x => x.name !== d.v && catLabel(x.name) === label)) return toast('มีหัวข้อชื่อนี้อยู่แล้ว');
+    commit({ op: 'cat', row: { ...c, label } }); render(); toast(`เปลี่ยนเป็น ${label} แล้ว`, [{ op: 'cat', row: { ...c, label: c.label || '' } }]);
+  },
   'goal-in': () => openDraft({ type: 'เก็บ', goal: V.goal.id }),
   'goal-out': () => openDraft({ type: 'เก็บ', goal: V.goal.id, out: true }),
   'goal-del': () => { const g = S.goals.find(x => x.id === V.goal.id); commit({ op: 'goaldel', id: g.id }); go('savings'); toast('ลบเป้าแล้ว', [{ op: 'goal', row: g }]); },
@@ -875,7 +888,7 @@ const ACT = {
     const name = $('#fq-name').value.trim(), a = money($('#fq-amount').value), has = n => catsOf('จ่าย').find(c => c.name === n)?.name;
     if (!name) { $('#fq-name').focus(); return toast('ใส่หัวข้อก่อน'); }
     if (!(a > 0)) { $('#fq-amount').focus(); return toast('ใส่จำนวนเงินเป็นตัวเลข'); }
-    const cat = guessCat(name) || has('อื่น ๆ') || catsOf('จ่าย')[0]?.name || '';
+    const cat = guessCat(name, true) || has('อื่น ๆ') || catsOf('จ่าย')[0]?.name || '';
     commit({ op: 'fixed', row: { id: fixedId(V.fq?.month), name, amount: a, day: null, cat, slip: '', order: S.fixed.length + 1 } });
     const fm = V.fq?.month; V.fq = fm ? { month: fm } : null; if (fm && fm !== thisMonth()) toast(`เพิ่มแล้ว ${whenText(fm)}`);
     document.activeElement?.blur?.(); render(); $('#fq-name').focus({ preventScroll: true });
@@ -974,7 +987,7 @@ const ACT = {
   'cat-type': d => { V.catType = d.v; document.querySelectorAll('[data-act=cat-type]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === d.v)); },
   'cat-add': () => {
     const type = V.catType || 'จ่าย', name = $('#newcat').value.trim();
-    if (!name) return toast('ใส่ชื่อหมวดก่อน'); if (catsOf(type).some(c => c.name === name)) return toast('มีหมวดนี้อยู่แล้ว');
+    if (!name) return toast('ใส่ชื่อหมวดก่อน'); if (catsOf(type).some(c => c.name === name || catLabel(c.name, type) === name)) return toast('มีหมวดนี้อยู่แล้ว');
     commit({ op: 'cat', row: { type, name, budget: null, order: catsOf(type).length + 1 } }); render(); toast(`เพิ่มหมวด ${name} แล้ว`);
   },
   'pin-on': () => { pin = { v: '', first: '', msg: '' }; go('pin'); },
