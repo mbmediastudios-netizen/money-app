@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.24';
+const VERSION = '1.25';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -307,14 +307,14 @@ function billCard() {
   const row = (l, v) => `<span class="row between sm mut" style="margin-top:6px"><span>${l}</span><span>${v}</span></span>`, d = b.until && shortDate(b.until), head = (l, n, size) => `<span class="row between"><span style="font-weight:600">${l}</span><b class="${n < 0 ? 'over' : 'in'}" style="font-size:${size}px;font-weight:600">${n < 0 ? 'ขาด ' : ''}${num(n)}</b></span>`;
   return `<button class="card bankcard" data-go="fixed">${head('เงินคงเหลือใช้ได้จริง', b.free, 20)}${row('เงินในธนาคาร', num(b.bank))}${row('หักบิลที่ต้องจ่าย', '−' + num(b.bills))}${b.keep ? row('หักเงินเก็บ', '−' + num(b.keep)) : ''}${d ? `<span class="sm ${b.free < 0 ? 'over' : ''}" style="display:block;margin-top:10px;font-weight:500">${b.free < 0 ? `เงินไม่พอถึงวันเงินเดือน ${d}` : `ใช้ได้จนถึงเงินเดือนออก ${d}`}</span>` : ''}${b.income ? `<span style="display:block;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">${head('รอบถัดไป ใช้ได้', b.then, 17)}${row(`เงินเดือน ${d}`, num(b.income))}${row('หักบิลรอบใหม่', '−' + num(b.round2))}${b.save ? row('หักเงินเก็บ', '−' + num(b.save)) : ''}</span>` : ''}</button>`;
 }
-/** 6 รอบเงินเดือนข้างหน้า แต่ละรอบ: เงินเดือน − บิลทั้งรอบ − เงินเก็บ − ที่ขาดจากรอบก่อน */
+/** 12 รอบเงินเดือนข้างหน้า แต่ละรอบ: เงินเดือน − บิลทั้งรอบ − เงินเก็บ − ที่ขาดจากรอบก่อน */
 function aheadRounds() {
   const p = S.plan || {}, b = billCheck(), m = thisMonth();
   if (!(p.income > 0) || !p.day) return [];
   // บิลประจำของรอบ k ที่เริ่มแล้ว (บิลก่อนวันเงินเดือนเป็นของเดือนถัดไป)
   const all = k => round(S.fixed.filter(f => !onlyMonth(f) && startOf(f) <= ((f.day || 15) <= p.day ? addMonth(k, 1) : k)).reduce((a, f) => a + f.amount, 0)), wait = b ? b.wait : !inMonth(m).some(isSalary) && p.skip !== m, first = wait ? m : addMonth(m, 1);
   let owe = b && b.free < 0 ? b.free : 0;
-  return Array.from({ length: 6 }, (_, i) => {
+  return Array.from({ length: 12 }, (_, i) => {
     const dueOn = (f, o) => `${o}-${p2(Math.min(f.day || 15, monthDays(o)))}`;
     const k = addMonth(first, i), from = payDate(k).slice(0, 10), to = payDate(addMonth(k, 1)).slice(0, 10), days = Math.round((Date.parse(to) - Date.parse(from)) / 864e5), extra = S.fixed.flatMap(f => onlyMonth(f).split('+').filter(o => o && dueOn(f, o) > from && dueOn(f, o) <= to && !(wait && i === 0 && o === k)).map(() => f)), plus = round(extra.reduce((a, f) => a + f.amount, 0)), bills = b && wait && i === 0 ? round(b.round2 - plus) : all(k);
     const pay = payFor(k), free = round(pay - bills - plus - (p.save || 0) + owe), r = { k, from, end: new Date(Date.parse(to) - 864e5).toISOString().slice(0, 10), days, pay, bills, extra, save: p.save || 0, owe, free, per: Math.max(0, Math.floor(free / days)) };
@@ -336,7 +336,7 @@ function safePlan() {
   return { c, n, all, live, cut, need, sso, lump, target, have, gap: Math.max(0, round(target - have)), last: Math.floor(last * 10) / 10, spare, save: p.save || 0 };
 }
 const safeLink = () => `<button class="set" style="border-bottom:1px solid var(--line)" data-go="safe"><span class="grow">แผนสำรองตกงาน<small>ต้องมีเท่าไร และเก็บเดือนละเท่าไรถึงพอ</small></span>${svg(I.next, 18, 2)}</button>`;
-const aheadLink = () => `<button class="set" style="border-bottom:1px solid var(--line);margin-top:12px" data-go="ahead"><span class="grow">วางแผน 6 เดือน<small>ใส่เงินเดือนแต่ละเดือน ดูว่าเหลือใช้เท่าไร</small></span>${svg(I.next, 18, 2)}</button>`;
+const aheadLink = () => `<button class="set" style="border-bottom:1px solid var(--line);margin-top:12px" data-go="ahead"><span class="grow">วางแผน 12 เดือน<small>ใส่เงินเดือนแต่ละเดือน ดูว่าเหลือใช้เท่าไร</small></span>${svg(I.next, 18, 2)}</button>`;
 const dueText = n => n < 0 ? `เลยกำหนด ${-n} วัน` : n === 0 ? 'ครบกำหนดวันนี้' : n === 1 ? 'พรุ่งนี้' : `อีก ${n} วัน`;
 function payCard() {
   const m = payDue(), p = S.plan;
@@ -473,7 +473,7 @@ ${r.gap ? `<h2 style="margin-top:28px">เก็บเดือนละเท�
   },
   ahead() {
     const rs = aheadRounds(), low = rs.filter(r => r.free < 0), line = (l, v) => `<div class="row between sm mut" style="margin-top:6px"><span>${l}</span><span>${v}</span></div>`;
-    return sub('วางแผน 6 เดือน', rs.length ? `<p class="mut" style="margin-top:12px;font-size:15px">${low.length ? `<span class="over" style="font-weight:600">เงินไม่พอ ${low.length} รอบ</span>` : 'เงินพอทุกรอบ'}${rs[0].save ? ` · เก็บได้ตามแผน ${num(rs[0].save * 6)}` : ''}</p>${rs.map(r => `<section class="card"><div class="row between"><b style="font-weight:600">${shortDate(r.from)} – ${shortDate(r.end)}</b><b class="${r.free < 0 ? 'over' : 'in'}" style="font-size:20px;font-weight:600">${r.free < 0 ? 'ขาด ' : ''}${num(r.free)}</b></div>
+    return sub('วางแผน 12 เดือน', rs.length ? `<p class="mut" style="margin-top:12px;font-size:15px">${low.length ? `<span class="over" style="font-weight:600">เงินไม่พอ ${low.length} รอบ</span>` : 'เงินพอทุกรอบ'}${rs[0].save ? ` · เก็บได้ตามแผน ${num(rs[0].save * rs.length)}` : ''}</p>${rs.map(r => `<section class="card"><div class="row between"><b style="font-weight:600">${shortDate(r.from)} – ${shortDate(r.end)}</b><b class="${r.free < 0 ? 'over' : 'in'}" style="font-size:20px;font-weight:600">${r.free < 0 ? 'ขาด ' : ''}${num(r.free)}</b></div>
 <label class="row between" style="margin-top:8px;gap:12px"><span class="sm">เงินเดือน${MF[+r.k.slice(5) - 1]}</span><input class="input" style="width:140px;min-height:44px;text-align:right" inputmode="decimal" data-change="pay-of" data-v="${r.k}" value="${esc(num(r.pay))}"></label>${line('หักบิลประจำ', '−' + num(r.bills))}${r.extra.map(f => line('หัก' + esc(f.name), '−' + num(f.amount))).join('')}${r.save ? line('หักเงินเก็บ', '−' + num(r.save)) : ''}${r.owe ? line('หักที่ขาดจากรอบก่อน', '−' + num(r.owe)) : ''}<div class="sm ${r.free < 0 ? 'over' : ''}" style="margin-top:8px;font-weight:500">${r.free < 0 ? 'ต้องลดรายจ่ายหรือเงินเก็บรอบนี้' : `ใช้ได้วันละ ${num(r.per)} บาท`}</div></section>`).join('')}<p class="xs mut" style="margin-top:12px">ลบยอดให้ว่างเพื่อกลับไปใช้เงินเดือนปกติ ${num(S.plan.income)} · เงินที่เหลือใช้ในแต่ละรอบถือว่าใช้หมด ไม่ทบไปรอบหน้า</p><button class="btn line" style="margin-top:14px" data-go="fixed">เพิ่มค่าใช้จ่ายเฉพาะเดือน</button>` : '<p style="margin-top:12px">ใส่รายได้ต่อเดือน และเลือกว่าเงินเดือนเข้าทุกวันที่เท่าไรก่อน</p><button class="btn" style="margin-top:16px" data-go="fixed">ไปตั้งเงินเดือน</button>', backTo('ahead', 'home'));
   },
   fixedEdit() {
