@@ -321,3 +321,16 @@ test('บัญชีเงินเก็บ: เก็บเฉพาะธน
   const s = makeServer(), key = s.key(), go = bank => JSON.parse(JSON.stringify(s.post({ key, action: 'sync', ops: [{ op: 'bank', bank }] }).state.bank)), acc = { SCB: { bal: 5, at: '2027-01-01 10:00' } };
   assert.deepEqual(go({ acc, pp: '', sv: 'SCB' }), { acc, pp: '', sv: 'SCB' }); assert.deepEqual(go({ acc, pp: '', sv: 'KBANK' }), { acc, pp: '' });
 });
+
+test('สลิป SCB ที่บอกปลายทางด้วยโลโก้: รู้ธนาคารจากเลขท้ายบัญชีของเรา', () => {
+  const s = makeServer(), key = s.key(); s.post({ key, action: 'sync', ops: [{ op: 'me', names: ['สมชาย ใจดี'] }] });
+  const scb = (ref, acct, to = 'นาย สมชาย ใจดี') => `SCB\nโอนเงินสำเร็จ\n02 ม.ค. 2570 - 22:18\nรหัสอ้างอิง: 20270102${ref}\nจาก\nไปยัง\nนาย สมชาย ใ.\nxxx-xxx490-1\n${to}\n${acct}\nจำนวนเงิน\n5,000.00\n2027`;
+  const go = text => { s.post({ key, action: 'slip', text }); return s.post({ key, action: 'sync' }).state.slips.slice(-1)[0]; };
+  const first = go(scb('0aaaaaaaaaaaaaaa', 'x-6785')); assert.equal(first.bank, 'SCB'); // ยังไม่เคยเห็นบัญชีนี้
+  s.post({ key, action: 'sync', ops: [{ op: 'tx', row: { id: 't-' + first.id, date: first.date, type: 'ย้ายเงิน', amount: 5000, bank: 'SCB', src: 'จากสลิป', name: 'x' } }, { op: 'slip', id: first.id, status: 'ยืนยันแล้ว' }] });
+  assert.equal(go(K('โอนเงินสำเร็จ', '', 'ร้านทดสอบ', '016001121812AOR07777', '10.00 บาท').replace(/xxx-x-x\d{4}-x/i, 'xxx-x-x1678-x')).bank.split('>')[0], 'KBANK');
+  const x = go(scb('0bbbbbbbbbbbbbbb', 'x-6785')); assert.deepEqual([x.bank, x.type], ['SCB>KBANK', 'ย้ายเงิน']);
+  assert.equal(go(scb('0ccccccccccccccc', 'x-6795')).bank, 'SCB'); // เลขไม่ตรง ไม่เดา
+  assert.equal(go(scb('0ddddddddddddddd', 'x-6785', 'นาย คนอื่น ทดสอบ')).bank, 'SCB'); // คนอื่นที่เลขท้ายบังเอิญตรง
+  s.props.PARSER = '9'; assert.equal(s.post({ key, action: 'sync' }).state.tx[0].bank, 'SCB>KBANK'); // รายการเดิมถูกแก้ให้
+});

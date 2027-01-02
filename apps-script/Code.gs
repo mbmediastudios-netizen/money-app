@@ -22,7 +22,7 @@ var WAIT = 'รอตรวจ';
 var TZ = 'Asia/Bangkok';
 var START = '2027-01-01'; // ไม่เก็บสลิปก่อนวันนี้ (1 ม.ค. 2570)
 var BILL_FROM = '2026-12-30'; // ยกเว้นบิลประจำ: รอบแรกเริ่มวันเงินเดือนเดือนธันวาคม
-var PARSER = '9'; // เพิ่มเลขเมื่อปรับตัวอ่านสลิป แล้วสลิปที่รอตรวจจะถูกอ่านใหม่เอง
+var PARSER = '10'; // เพิ่มเลขเมื่อปรับตัวอ่านสลิป แล้วสลิปที่รอตรวจจะถูกอ่านใหม่เอง
 
 /* ---------- ตั้งค่าครั้งแรก ---------- */
 
@@ -275,7 +275,7 @@ function addSlip_(text) {
   s.id = 's-' + hash;
   var same = function (r) { return r.id === s.id || (s.ref && r.ref === s.ref); };
   if (read_('slip').some(same) || read_('tx').some(same)) return { ok: true, result: 'duplicate' };
-  classify_(s);
+  classify_(s, text);
   s.at = now_(); s.text = text; s.status = old ? 'ข้าม' : WAIT;
   put_('slip', s, byId_(s.id));
   if (old) return { ok: true, result: 'added_old' };
@@ -338,7 +338,40 @@ function noticeAmount(text) {
   return found;
 }
 
-function classify_(s) {
+/** เลขบัญชีแบบปิดบังในสลิป เช่น xxx-x-x1234-x ไม่เอาเลขบัตรประชาชนของพร้อมเพย์ */
+function masks_(text) {
+  return String(text).split(/\r?\n/).map(function (l) { return l.trim(); }).filter(function (l) { return /^[x*•][-x*•\d\s]*$/i.test(l); })
+    .map(function (l) { return l.toLowerCase().replace(/[*•]/g, 'x').replace(/[-\s]/g, ''); }).filter(function (m) { return (m.match(/\d/g) || []).length >= 3 && m.length <= 12; });
+}
+/** บัญชีเดียวกันไหม แต่ละธนาคารปิดคนละหลัก จึงเทียบจากท้าย ต้องตรงกันอย่างน้อย 3 หลักและไม่ขัดกันเลย */
+function sameAcct(a, b) {
+  for (var i = 1, n = 0; i <= a.length && i <= b.length; i++) {
+    var x = a.charAt(a.length - i), y = b.charAt(b.length - i);
+    if (x === 'x' || y === 'x') continue;
+    if (x !== y) return false;
+    n++;
+  }
+  return n >= 3;
+}
+/** บัญชีของเราที่เคยเห็นในสลิปซึ่งบอกชื่อธนาคาร [{ m: เลขปิดบัง, b: ธนาคาร }] */
+function own_() {
+  var me = me_(), out = [];
+  read_('slip').forEach(function (r) {
+    if (!r.text || isNotice_(r)) return;
+    var m = masks_(r.text), s = parseSlip(r.text, new Date());
+    if (m[0] && s.fromBank && isMe(s.from, me)) out.push({ m: m[0], b: s.fromBank });
+    if (m.length === 2 && s.toBank && s.toBank !== 'PROMPTPAY' && isMe(s.to, me)) out.push({ m: m[1], b: s.toBank });
+  });
+  return out;
+}
+
+function classify_(s, text, own) {
+  // บางธนาคารบอกปลายทางด้วยโลโก้อย่างเดียว ถ้าโอนหาตัวเอง ดูจากเลขท้ายบัญชีแทน
+  var m = masks_(text || '');
+  if (!s.toBank && m.length === 2 && isMe(s.to, me_())) {
+    var hits = (own || own_()).filter(function (o) { return o.b !== s.fromBank && sameAcct(o.m, m[1]); }).map(function (o) { return o.b; });
+    if (hits.length && hits.every(function (b) { return b === hits[0]; })) s.toBank = hits[0];
+  }
   s.type = slipType(s, me_());
   s.bank = s.fromBank + (s.toBank ? '>' + s.toBank : ''); // ผู้โอน>ผู้รับ
   var who = s.type === 'รับ' ? s.from : s.to;
@@ -364,12 +397,12 @@ function guessCat(name) {
 
 /** อ่านสลิปที่ยังรอตรวจใหม่จากข้อความเดิม */
 function reread_() {
-  var banks = {};
+  var banks = {}, own = own_();
   read_('slip').forEach(function (r) {
     if (!r.id || !r.text) return;
     if (isNotice_(r)) { if (r.status === WAIT) put_('slip', { amount: noticeAmount(r.text) }, byId_(r.id)); return; }
     var s = parseSlip(r.text, new Date());
-    classify_(s);
+    classify_(s, r.text, own);
     if (r.status !== WAIT) { if (s.bank && r.bank !== s.bank) put_('slip', { bank: s.bank }, byId_(r.id)); banks['t-' + r.id] = { was: r.bank, is: s.bank }; return; }
     if (s.date && s.date < START) s.status = 'ข้าม';
     put_('slip', s, byId_(r.id));
@@ -479,7 +512,7 @@ function slipRef_(lines) {
 }
 
 function slipNames_(lines) {
-  var noise = /สำเร็จ|ทะเบียน|ผู้ใช้น้ำ|ผู้ใช้ไฟ|ค้างจ่าย|ค้างชำระ|เกินกำหนด|ทำรายการ|ธนาคาร|ธ\.|ค่าธรรมเนียม|จ.?นวน|บาท|อ้างอิง|เลขที่|รหัส|บันทึก|สแกน|ตรวจสอบ|สลิป|คงเหลือ|วันที่|เวลา|พร้อมเพย์|วอลเล็ท|บัญชี|ออมสิน|กสิกร|ไทยพาณิชย์|กรุงเทพ|กรุงไทย|กรุงศรี|ทหารไทย|ธนชาต|prompt ?pay|\b(success|successful|transfer|amount|fee|ref|scan|verify|date|thb|wallet)\b|^(bank|scb|ktb|ttb|kbank|bbl|bay|gsb|krungthai|krungsri|next|(ttb\s*){2,}|prompt|pay|make by.*|k ?(\+|plus))$/i;
+  var noise = /สำเร็จ|หมวดหมู่|ทะเบียน|ผู้ใช้น้ำ|ผู้ใช้ไฟ|ค้างจ่าย|ค้างชำระ|เกินกำหนด|ทำรายการ|ธนาคาร|ธ\.|ค่าธรรมเนียม|จ.?นวน|บาท|อ้างอิง|เลขที่|รหัส|บันทึก|สแกน|ตรวจสอบ|สลิป|คงเหลือ|วันที่|เวลา|พร้อมเพย์|วอลเล็ท|บัญชี|ออมสิน|กสิกร|ไทยพาณิชย์|กรุงเทพ|กรุงไทย|กรุงศรี|ทหารไทย|ธนชาต|prompt ?pay|\b(success|successful|transfer|amount|fee|ref|scan|verify|date|thb|wallet)\b|^(bank|scb|ktb|ttb|kbank|bbl|bay|gsb|krungthai|krungsri|next|(ttb\s*){2,}|prompt|pay|make by.*|k ?(\+|plus))$/i;
   var bank = /^(ธ\.|ธนาคาร|รหัสพร้อมเพย์|พร้อมเพย์)|[xX*•]{2,}|\bbank\b/;
   // ชื่อบริษัทยาวถูกตัดเป็นสองบรรทัด เช่น "ABC CO.," ต่อด้วย "LTD."
   lines = lines.reduce(function (a, l) {
