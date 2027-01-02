@@ -235,6 +235,10 @@ function planClean_(p) {
     if (v !== '' && v !== null && v !== undefined && isFinite(v) && Number(v) >= 0) (r.safe = r.safe || {})[k] = Number(v);
   });
   if (Number(p.cut) >= 1 && Number(p.cut) <= 31) r.cut = Math.floor(Number(p.cut)); // วันตัดรอบบัตรเครดิต
+  // ของที่ผ่อนผ่านบัตร: pay ค่างวด, n จำนวนงวด, from เดือนที่งวดแรกอยู่ในบิล, price ราคาเงินสด
+  if (Array.isArray(p.inst)) r.inst = p.inst.filter(function (x) { return x && /^[\w-]{1,60}$/.test(x.id) && Number(x.pay) > 0 && Number(x.n) >= 1 && /^\d{4}-\d\d$/.test(x.from); }).slice(0, 30).map(function (x) {
+    return { id: x.id, name: String(x.name || '').slice(0, 60), pay: Number(x.pay), n: Math.min(120, Math.floor(Number(x.n))), from: x.from, price: Number(x.price) > 0 ? Number(x.price) : 0 };
+  });
   // หนี้สิน: full ยอดเต็ม/วงเงิน, left คงเหลือ ณ เวลา at, rate ดอกเบี้ยต่อปี, pay ผ่อนต่อเดือน, bill รหัสบิลที่ใช้จ่ายหนี้นี้
   if (Array.isArray(p.debts)) r.debts = p.debts.filter(function (d) { return d && /^[\w-]{1,60}$/.test(d.id) && isFinite(d.left) && /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(d.at); }).slice(0, 15).map(function (d) {
     var n = function (v) { return isFinite(v) && Number(v) > 0 ? Number(v) : 0; };

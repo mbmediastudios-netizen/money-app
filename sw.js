@@ -1,5 +1,5 @@
 // เปิดแอปจากไฟล์ในเครื่องทันที แล้วค่อยเช็กเวอร์ชันใหม่เบื้องหลัง ไม่เก็บข้อมูลเงิน
-const C = 'money-app-v45', FILES = ['./', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png'];
+const C = 'money-app-v46', FILES = ['./', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png'];
 const fresh = f => fetch(f, { cache: 'no-cache' });
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => Promise.all(FILES.map(async f => { const r = await fresh(f); if (!r.ok) throw new Error(f); await c.put(f, r); }))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('money-app-') && k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())));

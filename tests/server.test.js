@@ -338,7 +338,8 @@ test('สลิป SCB ที่บอกปลายทางด้วยโล
 
 test('หนี้สิน: เก็บเฉพาะค่าที่ถูกต้อง', () => {
   const s = makeServer(), key = s.key(), d = { id: 'd-1', name: 'กู้', kind: 'loan', full: 1000, left: 500, at: '2027-01-02 10:00', rate: 6.5, pay: 100, start: '2024-01-05', end: '2029-01-05', bill: 'm2027-02+2027-03-f1' };
-  const got = s.post({ key, action: 'sync', ops: [{ op: 'plan', plan: { income: 1, save: 0, cut: 12, debts: [{ ...d, z: 1 }, { ...d, id: '<b>' }, { ...d, at: 'x' }] } }] }).state.plan.debts;
+  const got = s.post({ key, action: 'sync', ops: [{ op: 'plan', plan: { income: 1, save: 0, cut: 12, inst: [{ id: 'i-1', name: 'ตู้เย็น', pay: 1000, n: 10, from: '2026-12', price: 9500, z: 1 }, { id: 'i-2', pay: 0, n: 3, from: '2026-12' }], debts: [{ ...d, z: 1 }, { ...d, id: '<b>' }, { ...d, at: 'x' }] } }] }).state.plan.debts;
   assert.deepEqual(JSON.parse(JSON.stringify(got)), [d]);
-  assert.equal(s.post({ key, action: 'sync' }).state.plan.cut, 12);
+  const plan = s.post({ key, action: 'sync' }).state.plan; assert.equal(plan.cut, 12);
+  assert.deepEqual(JSON.parse(JSON.stringify(plan.inst)), [{ id: 'i-1', name: 'ตู้เย็น', pay: 1000, n: 10, from: '2026-12', price: 9500 }]);
 });

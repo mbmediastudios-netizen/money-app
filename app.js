@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.43';
+const VERSION = '1.44';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -72,7 +72,7 @@ async function call(url, body) {
 }
 const ERR = { bad_key: 'รหัสเชื่อมต่อไม่ถูกต้อง', busy: 'ชีตกำลังถูกใช้งาน ลองใหม่อีกครั้ง', not_app: 'ลิงก์ตัวกลางยังเปิดไม่ถูกแบบ ตอน Deploy ต้องเลือก Who has access เป็น Anyone', offline: 'ต่อเน็ตไม่ได้ รายการรอส่งอยู่ในเครื่อง' };
 const errText = r => ERR[r.error] || r.message || 'เชื่อมต่อไม่สำเร็จ ลองใหม่อีกครั้ง';
-const LIVE = ['home', 'slips', 'list', 'savings', 'summary', 'settings', 'fixed', 'income', 'debts', 'debt', 'card', 'banks', 'ahead', 'safe', 'canada', 'billPick'];
+const LIVE = ['home', 'slips', 'list', 'savings', 'summary', 'settings', 'fixed', 'income', 'debts', 'debt', 'card', 'inst', 'banks', 'ahead', 'safe', 'canada', 'billPick'];
 // ไม่วาดทับหน้าที่กำลังพิมพ์อยู่
 const canDraw = () => !locked && LIVE.includes(V.page) && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName);
 // แสดงสถานะเฉพาะตอนเปิดแอปหรือสั่งเอง รอบที่เช็กเบื้องหลังทำเงียบ ๆ
@@ -363,14 +363,26 @@ function cardCalc() {
 }
 const card = () => { if (!cardMemo) { cardMemo = cardCalc(); queueMicrotask(() => { cardMemo = null; }); } return cardMemo; };
 const netOf = t => round((t.amount || 0) - (t.type === 'จ่าย' ? card().off[t.id] || 0 : 0));
+/* ของที่ผ่อนผ่านบัตร: งวดละเท่ากัน อยู่ในบิลบัตรเดือนละงวด นับเป็นรายจ่ายตอนจ่ายบิล */
+const insts = () => S.plan?.inst || [];
+const monthDiff = (a, b) => (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + +b.slice(5) - +a.slice(5);
+const instPay = m => round(insts().reduce((a, x) => { const k = monthDiff(x.from, m); return a + (k >= 0 && k < x.n ? x.pay : 0); }, 0));
+/** เดือนของบิลบัตรใบถัดไปที่ยังไม่จ่าย */
+const nextCard = () => { const m = curRound(); return fixedStatus(m).rows.some(r => isCardBill(r.f) && r.hit) ? addMonth(m, 1) : m; };
+const instDone = (x, m = nextCard()) => Math.min(x.n, Math.max(0, monthDiff(x.from, m)));
+const instLeft = () => { const m = nextCard(); return round(insts().reduce((a, x) => a + x.pay * (x.n - instDone(x, m)), 0)); };
+const instOpen = () => { const m = nextCard(); return insts().filter(x => instDone(x, m) < x.n); };
+const instLink = () => `<button class="set" style="border-bottom:1px solid var(--line)" data-go="inst"><span class="grow">ของที่ผ่อนผ่านบัตร<small>${instOpen().length ? `${instOpen().length} รายการ · บิลหน้า ${num(instPay(nextCard()))}` : 'แยกทีละชิ้น ดูว่าเหลือกี่งวด'}</small></span>${instLeft() ? `<b style="font-weight:600;font-size:17px">${num(instLeft())}</b>` : ''}${svg(I.next, 18, 2)}</button>`;
+/** ที่ว่างในยอดประมาณของบิลบัตร หลังหักค่างวด ใช้รองรับรายการที่รูด */
+const cardRoom = (f, m) => Math.max(0, round(f.amount - instPay(m)));
 /** ยอดรูดที่ต้องกันเงินเพิ่ม นอกจากบิลบัตรรอบนี้ที่หักไว้แล้ว */
-function cardHold(st) { const c = card(), r = st.rows.find(x => isCardBill(x.f) && !x.hit); return r ? round(Math.max(0, c.due - r.f.amount) + c.next) : c.owed; }
+function cardHold(st, m = curRound()) { const c = card(), r = st.rows.find(x => isCardBill(x.f) && !x.hit); return r ? round(Math.max(0, c.due - cardRoom(r.f, m)) + c.next) : c.owed; }
 /** บิลบัตรรอบหน้าส่วนที่กันเงินไว้แล้ว ไม่ต้องหักจากเงินเดือนหน้าอีก */
-const cardAhead = m => { const f = fixedOf(m).find(isCardBill); return f ? Math.min(f.amount, cardHold(fixedStatus(addMonth(m, -1)))) : 0; };
+const cardAhead = m => { const f = fixedOf(m).find(isCardBill); return f ? Math.min(cardRoom(f, m), cardHold(fixedStatus(addMonth(m, -1)), addMonth(m, -1))) : 0; };
 /** ส่วนของบิลบัตรในเดือน m ที่นับเป็นรายจ่ายไปแล้ว */
 function cardOff(m, st) {
   const r = st.rows.find(x => isCardBill(x.f)); if (!r || m > addMonth(curRound(), 1)) return 0;
-  return m > curRound() ? cardAhead(m) : r.hit ? round(r.hits.reduce((a, t) => a + (card().off[t.id] || 0), 0)) : m === curRound() ? Math.min(r.f.amount, card().due) : 0;
+  return m > curRound() ? cardAhead(m) : r.hit ? round(r.hits.reduce((a, t) => a + (card().off[t.id] || 0), 0)) : m === curRound() ? Math.min(cardRoom(r.f, m), card().due) : 0;
 }
 const cardLink = () => { const c = card(); return cardBill() || c.owed ? `<button class="set" style="border-bottom:1px solid var(--line)" data-go="card"><span class="grow">บัตรเครดิต<small>${c.owed ? 'รูดแล้วรอจ่าย กันเงินไว้ให้แล้ว' : 'จดตอนรูด แอปกันเงินไว้จ่ายบิลให้'}</small></span>${c.owed ? `<b style="font-weight:600;font-size:17px">${num(c.owed)}</b>` : ''}${svg(I.next, 18, 2)}</button>` : ''; };
 
@@ -384,11 +396,12 @@ const debtBills = () => S.fixed.filter(f => /บ้าน|คอนโด|กู
 function debtNow(d) {
   let left = d.left, at = d.at, seen = new Set(), pays = [];
   if (d.bill) for (let m = roundOn(d.at), n = 0; m <= curRound() && n < 120; m = addMonth(m, 1), n++) fixedStatus(m).rows.filter(r => r.f.id === d.bill).forEach(r => r.hits.forEach(t => { if (t.date > d.at && !seen.has(t.id)) { seen.add(t.id); pays.push(t); } }));
+  const cut = new Set(), paid = t => { const m = roundOn(t.date); if (d.kind !== 'card' || cut.has(m)) return t.amount; cut.add(m); return Math.max(0, round(t.amount - instPay(m))); }; // บิลบัตรมีค่างวดรวมอยู่
   const plus = d.kind === 'card' ? S.tx.filter(t => onCard(t) && t.date > d.at) : []; // รูดเพิ่มหลังใส่ยอด
   [...pays, ...plus].sort((a, b) => a.date.localeCompare(b.date)).forEach(t => {
     if (onCard(t)) { left = round(left + t.amount); return; }
     const i = d.kind === 'card' ? 0 : left * d.rate / 36500 * Math.max(0, dayGap(at, t.date));
-    left = Math.max(0, round(left + i - t.amount)); at = t.date;
+    left = Math.max(0, round(left + i - paid(t))); at = t.date;
   });
   return { left, n: pays.length };
 }
@@ -407,10 +420,11 @@ function minSim(left, rate) {
   return { n, int: round(int) };
 }
 function minCard(d, left) {
-  const m = minSim(left, d.rate), row = (l, s, v) => `<div class="tx"><span class="grow"><span class="n" style="display:block">${l}</span><span class="xs mut">${s}</span></span><span class="a">${num(v)}</span></div>`;
-  return `<h2 style="margin-top:26px">งวดนี้จ่ายเท่าไรดี</h2>${row('จ่ายเต็ม', 'ไม่เสียดอกเบี้ย', left)}${row(`จ่ายขั้นต่ำ ${MIN_PCT}%`, m ? `ถ้าจ่ายขั้นต่ำทุกเดือน หมดใน ${spanText(m.n)} ดอกรวม ${num(m.int)}` : 'ไม่พอดอกเบี้ย', minPay(left))}<p class="xs mut" style="margin-top:8px">ขั้นต่ำคิดเป็น ${MIN_PCT}% ของยอดค้าง แต่ไม่ต่ำกว่า ${MIN_BAHT} บาท ยอดจริงดูในใบแจ้งหนี้ ถ้าจ่ายไม่เต็ม ธนาคารอาจคิดดอกย้อนถึงวันที่รูด ดอกจริงจึงอาจมากกว่านี้</p>`;
+  const it = instPay(nextCard()), m = minSim(left, d.rate), row = (l, s, v) => `<div class="tx"><span class="grow"><span class="n" style="display:block">${l}</span><span class="xs mut">${s}</span></span><span class="a">${num(v)}</span></div>`;
+  return `<h2 style="margin-top:26px">งวดนี้จ่ายเท่าไรดี</h2>${row('จ่ายเต็ม', `ไม่เสียดอกเบี้ย${it ? ` · รวมค่างวด ${num(it)}` : ''}`, round(left + it))}${row(`จ่ายขั้นต่ำ ${MIN_PCT}%`, m ? `ถ้าจ่ายขั้นต่ำทุกเดือน หมดใน ${spanText(m.n)} ดอกรวม ${num(m.int)}` : 'ไม่พอดอกเบี้ย', round(minPay(left) + it))}<p class="xs mut" style="margin-top:8px">ขั้นต่ำคิดเป็น ${MIN_PCT}% ของยอดค้าง แต่ไม่ต่ำกว่า ${MIN_BAHT} บาท${it ? ' บวกค่างวดของที่ผ่อนเต็มงวด' : ''} ยอดจริงดูในใบแจ้งหนี้ ถ้าจ่ายไม่เต็ม ธนาคารอาจคิดดอกย้อนถึงวันที่รูด ดอกจริงจึงอาจมากกว่านี้</p>`;
 }
-const debtRun = (d, left, extra = 0) => d.kind === 'card' && d.pay + extra >= left ? { n: left ? 1 : 0, int: 0 } : debtSim(left, d.rate, d.pay + extra);
+const payOf = d => d.kind === 'card' ? Math.max(0, round(d.pay - instPay(nextCard()))) : d.pay; // บัตร: หักค่างวดก่อน ที่เหลือไปตัดยอดค้าง
+const debtRun = (d, left, extra = 0) => d.kind === 'card' && payOf(d) + extra >= left ? { n: left ? 1 : 0, int: 0 } : debtSim(left, d.rate, payOf(d) + extra);
 const spanText = n => n < 12 ? `${n} เดือน` : `${Math.floor(n / 12)} ปี${n % 12 ? ` ${n % 12} เดือน` : ''}`;
 const dayYear = d => `${+d.slice(8, 10)} ${M[+d.slice(5, 7) - 1]} ${(+d.slice(0, 4) + 543) % 100}`;
 const monthsTo = (a, b) => Math.max(0, (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + +b.slice(5, 7) - +a.slice(5, 7) - (b.slice(8, 10) < a.slice(8, 10) ? 1 : 0));
@@ -423,7 +437,7 @@ function debtTry() {
   const d = debts().find(x => x.id === V.debt), x = money(V.dx || '');
   return d && x > 0 ? `<p class="in" style="margin-top:10px;font-weight:600">${debtMore(d, debtNow(d).left, x)}</p>` : '';
 }
-const debtLink = () => { const xs = debts(); return `<button class="set" style="border-bottom:1px solid var(--line)" data-go="debts"><span class="grow">หนี้สิน<small>${xs.length ? `คงเหลือรวม ${num(xs.reduce((a, d) => a + debtNow(d).left, 0))}` : 'เหลือเท่าไร อีกกี่งวด โปะแล้วดอกลดเท่าไร'}</small></span>${svg(I.next, 18, 2)}</button>`; };
+const debtLink = () => { const xs = debts(); return `<button class="set" style="border-bottom:1px solid var(--line)" data-go="debts"><span class="grow">หนี้สิน<small>${xs.length ? `คงเหลือรวม ${num(xs.reduce((a, d) => a + debtNow(d).left, instLeft()))}` : 'เหลือเท่าไร อีกกี่งวด โปะแล้วดอกลดเท่าไร'}</small></span>${svg(I.next, 18, 2)}</button>`; };
 
 /* ยอดแต่ละธนาคาร = ยอดจริงที่ตั้งไว้ + เงินเข้า − เงินออก หลังเวลาที่ตั้ง */
 const accs = () => Object.keys(BANKS).filter(b => S.bank.acc[b]);
@@ -496,7 +510,7 @@ function dueSoon() {
 function billCheck() {
   const m = nextPay(), p = S.plan || {}, st = fixedStatus(m), today = now().slice(0, 10), pay = payOn();
   if (!accs().length || !(st.rows.length || p.income > 0)) return null;
-  const until = pay ? payDate(m).slice(0, 10) : '', round2 = round(fixedOf(addMonth(m, 1)).reduce((a, f) => a + f.amount, 0) - cardAhead(addMonth(m, 1))), hold = cardHold(st);
+  const until = pay ? payDate(m).slice(0, 10) : '', round2 = round(fixedOf(addMonth(m, 1)).reduce((a, f) => a + f.amount, 0) - cardAhead(addMonth(m, 1))), hold = cardHold(st, m);
   const last = S.tx.filter(isSalary).map(t => t.date).sort().pop(), since = last && dayGap(last, today) <= 35 ? last : '';
   const sv = svBank(), svBal = sv ? bankBal(sv) : 0, [rs] = roundOf(curRound());
   // มีบัญชีเงินเก็บ: กันเฉพาะส่วนที่ยังไม่ได้โอนเข้า ถ้าเพิ่งตั้งยอดในเดือนนี้ถือว่าเงินที่เก็บรวมอยู่ในยอดแล้ว
@@ -789,29 +803,46 @@ ${st.rows.length ? '<p class="xs mut" style="margin-top:10px">ตัวเลข
 ${p.income ? aheadLink() + safeLink() : ''}${debtLink()}`, backTo('fixed', 'summary'));
   },
   card() {
-    const c = card(), f = cardBill(), p = S.plan || {}, xs = [...c.open].reverse(), line = (l, v) => `<div class="row between" style="margin-top:8px"><span class="mut">${l}</span><span style="font-weight:600">${v}</span></div>`, off = c.last && c.off[c.last.id];
+    const c = card(), f = cardBill(), p = S.plan || {}, xs = [...c.open].reverse(), line = (l, v) => `<div class="row between" style="margin-top:8px"><span class="mut">${l}</span><span style="font-weight:600">${v}</span></div>`, off = c.last && c.off[c.last.id], it = c.last ? instPay(roundOn(c.last.date)) : 0, nx = nextCard(), now1 = instPay(nx), sw = p.cut && nx > curRound() ? c.owed : c.due;
     return sub('บัตรเครดิต', `<div class="mut" style="margin-top:12px;font-size:15px">รูดแล้วรอจ่าย</div>${big(baht(c.owed))}<p class="sm mut" style="margin-top:4px">นับเป็นรายจ่ายแล้วตั้งแต่วันที่รูด เงินส่วนนี้กันไว้จ่ายบิล ไม่นับซ้ำตอนจ่าย</p>${p.cut && c.owed ? line('อยู่ในบิลที่ตัดรอบแล้ว', num(c.due)) + line('ไปอยู่บิลหน้า', num(c.next)) : ''}
-${(d => d?.full ? (left => `<section class="card"><b style="font-weight:600">วงเงิน ${num(d.full)}</b><div class="meter" aria-hidden="true"><i style="width:${Math.min(100, left / d.full * 100)}%"></i></div>${line('ใช้ไปแล้ว', num(left))}${line(left > d.full ? 'เกินวงเงิน' : 'วงเงินเหลือ', num(d.full - left))}</section>`)(debtNow(d).left) : '<button class="set" style="border-bottom:1px solid var(--line);margin-top:12px" data-go="debts"><span class="grow">ใส่วงเงินบัตร<small>แล้วจะเห็นว่าใช้ไปเท่าไร เหลือเท่าไร</small></span>' + svg(I.next, 18, 2) + '</button>')(debts().find(x => x.kind === 'card'))}
+${(d => d?.full ? (left => `<section class="card"><b style="font-weight:600">วงเงิน ${num(d.full)}</b><div class="meter" aria-hidden="true"><i style="width:${Math.min(100, left / d.full * 100)}%"></i></div>${line('ใช้ไปแล้ว', num(left))}${line(left > d.full ? 'เกินวงเงิน' : 'วงเงินเหลือ', num(d.full - left))}</section>`)(round(debtNow(d).left + instLeft())) : '<button class="set" style="border-bottom:1px solid var(--line);margin-top:12px" data-go="debts"><span class="grow">ใส่วงเงินบัตร<small>แล้วจะเห็นว่าใช้ไปเท่าไร เหลือเท่าไร</small></span>' + svg(I.next, 18, 2) + '</button>')(debts().find(x => x.kind === 'card'))}
 <button class="btn" style="margin-top:16px" data-act="card-add">จดรายการที่รูด</button>
-${c.last ? `<section class="card"><b style="font-weight:600">บิลล่าสุดที่จ่าย ${num(c.last.amount)}</b>${line('จดไว้ตอนรูดแล้ว', num(off))}${line('ไม่ได้จด นับเพิ่มวันที่จ่าย', num(c.last.amount - off))}</section>` : ''}
+${c.last ? `<section class="card"><b style="font-weight:600">บิลล่าสุดที่จ่าย ${num(c.last.amount)}</b>${line('จดไว้ตอนรูดแล้ว', num(off))}${it ? line('ค่างวดของที่ผ่อน', num(it)) : ''}${line('ไม่ได้จด นับเพิ่มวันที่จ่าย', num(Math.max(0, c.last.amount - off - it)))}</section>` : ''}
+<section class="card"><div class="row between"><b style="font-weight:600">บิลหน้าประมาณ</b><b style="font-size:20px;font-weight:600">${num(round(now1 + sw))}</b></div>${line('ค่างวดของที่ผ่อน', num(now1))}${line('รายการที่รูด', num(sw))}${f && now1 + sw > f.amount ? `<p class="sm over" style="margin-top:10px">มากกว่ายอดประมาณในบิลประจำ ${num(f.amount)} ควรแก้ยอดบิลให้ตรง</p>` : ''}</section>
+<div style="margin-top:14px">${instLink()}</div>
 <h2 style="margin-top:26px">รายการที่รูด</h2>${xs.map(t => txRow(t, true)).join('') || '<p class="sm mut" style="margin-top:8px">ยังไม่มีรายการรอจ่าย ตอนจดให้เลือก "จ่ายจาก" เป็นบัตรเครดิต</p>'}
 <button class="set" style="border-bottom:1px solid var(--line);margin-top:22px" data-go="debts"><span class="grow">จ่ายเต็มหรือจ่ายขั้นต่ำ<small>ดูยอดขั้นต่ำและดอกเบี้ยในหน้าหนี้สิน</small></span>${svg(I.next, 18, 2)}</button><label class="field" style="margin-top:22px"><span>วันตัดรอบบัตร</span><select class="input" data-change="card-cut"><option value="">ไม่รู้ นับทุกรายการก่อนวันจ่าย</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${p.cut === i + 1 ? 'selected' : ''}>วันที่ ${i + 1}</option>`).join('')}</select></label><p class="xs mut" style="margin-top:8px">ดูได้ในใบแจ้งหนี้ ใส่แล้วแอปแยกได้ว่ารายการไหนอยู่บิลไหน</p>${f ? '' : '<p class="sm over" style="margin-top:12px">ยังไม่มีบิลบัตรเครดิตในรายจ่ายประจำ เพิ่มก่อน แอปจึงจะรู้ว่าจ่ายบัตรแล้ว</p>'}`, backTo('card', 'home'));
   },
+  inst() {
+    const m = nextCard(), xs = insts().map(x => ({ x, k: instDone(x, m) })), open = xs.filter(o => o.k < o.x.n).sort((a, b) => (a.x.n - a.k) - (b.x.n - b.k)), done = xs.filter(o => o.k >= o.x.n), end = Math.max(0, ...open.map(o => monthDiff(m, addMonth(o.x.from, o.x.n))));
+    const row = ({ x, k }) => `<button class="tx" data-act="inst-edit" data-id="${esc(x.id)}"><span class="grow"><span class="n" style="display:block">${esc(x.name)}</span><span class="xs mut">${k >= x.n ? `ผ่อนครบ ${x.n} งวดแล้ว` : `จ่ายแล้ว ${k} จาก ${x.n} งวด · เหลือ ${num(x.pay * (x.n - k))} · งวดสุดท้าย ${mShort(addMonth(x.from, x.n - 1))}`}${x.price && x.pay * x.n > x.price ? `<br>ดอกเบี้ยรวม ${num(x.pay * x.n - x.price)}` : ''}</span></span><span class="a">${num(x.pay)}</span>${svg(I.next, 18, 2)}</button>`;
+    return sub('ของที่ผ่อนผ่านบัตร', `<div class="mut" style="margin-top:12px;font-size:15px">เหลือต้องผ่อนทั้งหมด</div>${big(baht(instLeft()))}${open.length ? `<p class="sm mut" style="margin-top:4px">ค่างวดในบิลเดือน${useName(m)} ${num(instPay(m))}</p>` : '<p class="sm mut" style="margin-top:6px">ใส่ทีละชิ้น ตัวเลขดูได้จากใบแจ้งหนี้บัตร เช่น งวดที่ 3/10</p>'}
+<div style="margin-top:16px">${open.map(row).join('')}</div><button class="btn ${open.length ? 'line' : ''}" style="margin-top:16px" data-act="inst-new">เพิ่มของที่ผ่อน</button>
+${end > 1 ? `<h2 style="margin-top:26px">ค่างวดแต่ละเดือน</h2>${Array.from({ length: Math.min(end, 24) }, (_, i) => addMonth(m, i)).map(k => { const last = open.filter(o => addMonth(o.x.from, o.x.n - 1) === k); return `<div class="tx"><span class="grow"><span class="n" style="display:block">${mShort(k)}</span>${last.length ? `<span class="xs in">งวดสุดท้ายของ ${last.map(o => esc(o.x.name)).join(', ')}</span>` : ''}</span><span class="a">${num(instPay(k))}</span></div>`; }).join('')}` : ''}
+${done.length ? `<h2 style="margin-top:26px">ผ่อนครบแล้ว</h2>${done.map(row).join('')}` : ''}<p class="xs mut" style="margin-top:16px">ของที่ผ่อนไม่ต้องจดว่ารูดบัตรอีก ค่างวดนับเป็นรายจ่ายตอนจ่ายบิล งวดนับเพิ่มเองเมื่อจ่ายบิลบัตร</p>`, backTo('inst', 'card'));
+  },
+  instEdit() {
+    const d = V.di, f = (k, l, ph, mode = 'decimal') => `<label class="field grow"><span>${l}</span><input class="input" inputmode="${mode}" data-input="di-${k}" value="${esc(d[k])}" placeholder="${ph}"></label>`;
+    return sub(d.id ? 'แก้ของที่ผ่อน' : 'เพิ่มของที่ผ่อน', `<label class="field"><span>ผ่อนอะไร</span><input class="input" maxlength="60" data-input="di-name" value="${esc(d.name)}" placeholder="เช่น โทรศัพท์"></label>
+${f('pay', 'ค่างวดต่อเดือน (บาท)', 'เช่น 990')}<div class="row" style="gap:8px;align-items:flex-start">${f('n', 'ทั้งหมดกี่งวด', 'เช่น 10', 'numeric')}${f('k', 'จ่ายไปแล้วกี่งวด', 'เช่น 3', 'numeric')}</div>${f('price', 'ราคาเงินสด (ไม่ใส่ก็ได้)', 'ใส่แล้วเห็นดอกเบี้ยรวม')}
+<button class="btn" style="margin-top:18px" data-act="inst-save">บันทึก</button>${d.id ? '<button class="btn warn" style="margin-top:10px" data-act="inst-del">ลบรายการนี้</button>' : ''}`, 'inst');
+  },
   debts() {
-    const xs = debts().map(d => { const { left } = debtNow(d); return { d, left, r: debtRun(d, left), m: d.kind === 'card' && d.pay >= left ? 0 : round(left * d.rate / 1200) }; }), add = f => round(xs.reduce((a, x) => a + f(x), 0)), wait = debtBills(), loans = xs.filter(x => x.d.kind !== 'card'), full = round(loans.reduce((a, x) => a + x.d.full, 0)), paid = round(loans.reduce((a, x) => a + Math.max(0, x.d.full - x.left), 0));
+    const xs = debts().map(d => { const { left } = debtNow(d); return { d, left, r: debtRun(d, left), m: d.kind === 'card' && payOf(d) >= left ? 0 : round(left * d.rate / 1200) }; }), add = f => round(xs.reduce((a, x) => a + f(x), 0)), wait = debtBills(), loans = xs.filter(x => x.d.kind !== 'card'), full = round(loans.reduce((a, x) => a + x.d.full, 0)), paid = round(loans.reduce((a, x) => a + Math.max(0, x.d.full - x.left), 0));
     const line = (l, v) => `<div class="row between" style="margin-top:8px"><span class="mut">${l}</span><span style="font-weight:600">${v}</span></div>`;
-    return sub('หนี้สิน', `${xs.length ? `<div class="mut" style="margin-top:12px;font-size:15px">คงเหลือรวม</div>${big(baht(add(x => x.left)))}${full ? `<div class="meter" role="img" aria-label="จ่ายเงินต้นแล้ว ${Math.round(paid / full * 100)}%"><i style="width:${paid / full * 100}%"></i></div><p class="sm mut" style="margin-top:8px">บ้านและเงินกู้ จ่ายเงินต้นแล้ว ${num(paid)} จาก ${num(full)}</p>` : ''}${line('ผ่อนรวมเดือนละ', num(add(x => x.d.pay)))}${line('เป็นดอกเบี้ยเดือนนี้ประมาณ', num(add(x => x.m)))}${line('ดอกเบี้ยที่เหลือทั้งหมด', xs.some(x => !x.r) ? 'คำนวณไม่ได้' : num(add(x => x.r.int)))}
-<div style="margin-top:18px">${xs.map(({ d, left, r }) => `<button class="tx" data-act="debt-open" data-id="${esc(d.id)}"><span class="grow"><span class="n" style="display:block">${esc(d.name)}</span><span class="xs ${r ? 'mut' : 'over'}">ดอก ${d.rate}% ต่อปี · ${!left ? 'ไม่มียอดค้าง' : r ? `อีก ${r.n} งวด` : 'ผ่อนไม่พอดอกเบี้ย'}${d.kind === 'card' && d.full ? `<br>${left > d.full ? 'เกินวงเงิน' : 'วงเงินเหลือ'} ${num(d.full - left)} จาก ${num(d.full)}` : ''}</span></span><span class="a">${num(left)}</span>${svg(I.next, 18, 2)}</button>`).join('')}</div>` : '<p style="margin-top:12px">ใส่ยอดคงเหลือกับดอกเบี้ยของแต่ละก้อน แล้วแอปจะบอกว่าเหลืออีกกี่งวด ดอกรวมเท่าไร และโปะแล้วลดได้เท่าไร ดูตัวเลขได้ในแอปธนาคารหรือใบแจ้งหนี้</p>'}
+    return sub('หนี้สิน', `${xs.length ? `<div class="mut" style="margin-top:12px;font-size:15px">คงเหลือรวม</div>${big(baht(round(add(x => x.left) + instLeft())))}${full ? `<div class="meter" role="img" aria-label="จ่ายเงินต้นแล้ว ${Math.round(paid / full * 100)}%"><i style="width:${paid / full * 100}%"></i></div><p class="sm mut" style="margin-top:8px">บ้านและเงินกู้ จ่ายเงินต้นแล้ว ${num(paid)} จาก ${num(full)}</p>` : ''}${line('ผ่อนรวมเดือนละ', num(add(x => x.d.pay)))}${line('เป็นดอกเบี้ยเดือนนี้ประมาณ', num(add(x => x.m)))}${line('ดอกเบี้ยที่เหลือทั้งหมด', xs.some(x => !x.r) ? 'คำนวณไม่ได้' : num(add(x => x.r.int)))}
+<div style="margin-top:18px">${xs.map(({ d, left, r }) => `<button class="tx" data-act="debt-open" data-id="${esc(d.id)}"><span class="grow"><span class="n" style="display:block">${esc(d.name)}</span><span class="xs ${r ? 'mut' : 'over'}">ดอก ${d.rate}% ต่อปี · ${!left ? 'ไม่มียอดค้าง' : r ? `อีก ${r.n} งวด` : 'ผ่อนไม่พอดอกเบี้ย'}${d.kind === 'card' && d.full ? `<br>${left + instLeft() > d.full ? 'เกินวงเงิน' : 'วงเงินเหลือ'} ${num(d.full - left - instLeft())} จาก ${num(d.full)}` : ''}</span></span><span class="a">${num(left)}</span>${svg(I.next, 18, 2)}</button>`).join('')}</div>` : '<p style="margin-top:12px">ใส่ยอดคงเหลือกับดอกเบี้ยของแต่ละก้อน แล้วแอปจะบอกว่าเหลืออีกกี่งวด ดอกรวมเท่าไร และโปะแล้วลดได้เท่าไร ดูตัวเลขได้ในแอปธนาคารหรือใบแจ้งหนี้</p>'}
 ${wait.length ? `<h2 style="margin-top:24px">ยังไม่ได้ใส่ยอดหนี้</h2>${wait.map(f => `<button class="tx" data-act="debt-new" data-id="${esc(f.id)}"><span class="grow"><span class="n" style="display:block">${esc(f.name)}</span><span class="xs mut">จ่ายเดือนละ ~${num(f.amount)}</span></span><span class="sm">ใส่ยอด</span>${svg(I.next, 18, 2)}</button>`).join('')}` : ''}
+<div style="margin-top:18px">${instLink()}</div>
 <button class="btn line" style="margin-top:18px" data-act="debt-new">เพิ่มหนี้ก้อนอื่น</button>`, backTo('debts', 'home'));
   },
   debt() {
     const d = debts().find(x => x.id === V.debt); if (!d) return sub('หนี้สิน', '<p class="empty">ไม่พบรายการนี้แล้ว</p>', 'debts');
-    const { left, n } = debtNow(d), card = d.kind === 'card', r = debtRun(d, left), all = card ? null : debtSim(d.full, d.rate, d.pay), paid = round(Math.max(0, d.full - left)), pc = d.full ? Math.min(100, Math.round((card ? left : paid) / d.full * 100)) : 0, i = card && d.pay >= left ? 0 : round(left * d.rate / 1200);
+    const { left, n } = debtNow(d), card = d.kind === 'card', r = debtRun(d, left), all = card ? null : debtSim(d.full, d.rate, d.pay), paid = round(Math.max(0, d.full - left)), pc = d.full ? Math.min(100, Math.round((card ? left + instLeft() : paid) / d.full * 100)) : 0, i = card && payOf(d) >= left ? 0 : round(left * d.rate / 1200);
     const line = (l, v, c = '') => `<div class="row between" style="margin-top:10px"><span class="mut">${l}</span><span class="${c}" style="font-weight:600;text-align:right">${v}</span></div>`;
     return sub(esc(d.name), `<div class="mut" style="margin-top:12px;font-size:15px">${card ? 'ยอดค้าง' : 'คงเหลือ'}</div>${big(baht(left))}${d.full ? `<div class="meter" role="img" aria-label="${card ? 'ใช้วงเงิน' : 'จ่ายแล้ว'} ${pc}%"><i style="width:${pc}%"></i></div>` : ''}
-${line(card ? 'วงเงิน' : 'ยอดเต็ม', d.full ? num(d.full) : 'ยังไม่ใส่')}${card ? (d.full ? line('ใช้ไปแล้ว', `${num(left)} (${pc}%)`) + line(left > d.full ? 'เกินวงเงิน' : 'วงเงินเหลือ', num(d.full - left), left > d.full ? 'over' : 'in') : '') : line('จ่ายเงินต้นไปแล้ว', `${num(paid)} (${pc}%)`)}${line(card ? 'จ่ายเดือนละ' : 'ผ่อนเดือนละ', num(d.pay))}${line('ดอกเบี้ยต่อปี', `${d.rate}%`)}${d.start ? line('เริ่มสัญญา', dayYear(d.start)) : ''}${d.end ? line('สิ้นสุดสัญญา', dayYear(d.end)) : ''}${d.start && d.end ? line('ระยะตามสัญญา', `${monthsTo(d.start, d.end)} งวด (${spanText(monthsTo(d.start, d.end))})`) : ''}${d.end && left ? line('เหลือตามสัญญา', d.end > now().slice(0, 10) ? spanText(monthsTo(now(), d.end)) : 'ครบสัญญาแล้ว') : ''}${d.end && left && r && r.n > monthsTo(now(), d.end) + 1 ? `<p class="sm over" style="margin-top:10px">ผ่อนเท่านี้จะหมดช้ากว่าวันสิ้นสุดสัญญา ${spanText(r.n - monthsTo(now(), d.end))} เช็กยอดผ่อนหรือดอกเบี้ยอีกครั้ง</p>` : ''}
-<section class="card">${!left ? '<b style="font-weight:600">ไม่มียอดค้างแล้ว</b>' : r ? `<div class="row between"><b style="font-weight:600">เหลืออีก ${r.n} งวด</b><span class="sm mut">หมดราว ${debtEnd(r.n)}</span></div>${line('ดอกเบี้ยเดือนนี้ประมาณ', num(i))}${line('ตัดเงินต้นเดือนนี้ประมาณ', num(Math.min(left, d.pay - i)))}${line('ดอกเบี้ยที่ยังต้องจ่าย', num(r.int))}${all ? line('ดอกเบี้ยรวมทั้งสัญญา', num(all.int)) : ''}${all ? line('ระยะผ่อนทั้งหมด', `${all.n} งวด (${spanText(all.n)})`) : ''}${card && !i ? '<p class="sm mut" style="margin-top:10px">จ่ายเต็มยอดก่อนวันครบกำหนด ไม่เสียดอกเบี้ย</p>' : ''}` : `<b class="over" style="font-weight:600">ผ่อนไม่พอดอกเบี้ย</b><p class="sm mut" style="margin-top:4px">ดอกเดือนละ ${num(i)} แต่ผ่อน ${num(d.pay)} ยอดหนี้จะไม่ลด เช็กตัวเลขที่ใส่อีกครั้ง</p>`}</section>
+${line(card ? 'วงเงิน' : 'ยอดเต็ม', d.full ? num(d.full) : 'ยังไม่ใส่')}${card ? (d.full ? (u => line('ใช้ไปแล้ว', `${num(u)} (${pc}%)`) + (u > left ? line('ในนั้นเป็นของที่ผ่อน', num(u - left)) : '') + line(u > d.full ? 'เกินวงเงิน' : 'วงเงินเหลือ', num(d.full - u), u > d.full ? 'over' : 'in'))(round(left + instLeft())) : '') : line('จ่ายเงินต้นไปแล้ว', `${num(paid)} (${pc}%)`)}${line(card ? 'จ่ายเดือนละ' : 'ผ่อนเดือนละ', num(d.pay))}${line('ดอกเบี้ยต่อปี', `${d.rate}%`)}${d.start ? line('เริ่มสัญญา', dayYear(d.start)) : ''}${d.end ? line('สิ้นสุดสัญญา', dayYear(d.end)) : ''}${d.start && d.end ? line('ระยะตามสัญญา', `${monthsTo(d.start, d.end)} งวด (${spanText(monthsTo(d.start, d.end))})`) : ''}${d.end && left ? line('เหลือตามสัญญา', d.end > now().slice(0, 10) ? spanText(monthsTo(now(), d.end)) : 'ครบสัญญาแล้ว') : ''}${d.end && left && r && r.n > monthsTo(now(), d.end) + 1 ? `<p class="sm over" style="margin-top:10px">ผ่อนเท่านี้จะหมดช้ากว่าวันสิ้นสุดสัญญา ${spanText(r.n - monthsTo(now(), d.end))} เช็กยอดผ่อนหรือดอกเบี้ยอีกครั้ง</p>` : ''}
+<section class="card">${!left ? '<b style="font-weight:600">ไม่มียอดค้างแล้ว</b>' : r ? `<div class="row between"><b style="font-weight:600">เหลืออีก ${r.n} งวด</b><span class="sm mut">หมดราว ${debtEnd(r.n)}</span></div>${line('ดอกเบี้ยเดือนนี้ประมาณ', num(i))}${line('ตัดเงินต้นเดือนนี้ประมาณ', num(Math.min(left, payOf(d) - i)))}${line('ดอกเบี้ยที่ยังต้องจ่าย', num(r.int))}${all ? line('ดอกเบี้ยรวมทั้งสัญญา', num(all.int)) : ''}${all ? line('ระยะผ่อนทั้งหมด', `${all.n} งวด (${spanText(all.n)})`) : ''}${card && !i ? '<p class="sm mut" style="margin-top:10px">จ่ายเต็มยอดก่อนวันครบกำหนด ไม่เสียดอกเบี้ย</p>' : ''}` : `<b class="over" style="font-weight:600">ผ่อนไม่พอดอกเบี้ย</b><p class="sm mut" style="margin-top:4px">ดอกเดือนละ ${num(i)} แต่ผ่อน ${num(payOf(d))} ยอดหนี้จะไม่ลด เช็กตัวเลขที่ใส่อีกครั้ง</p>`}</section>
 ${left && card ? minCard(d, left) : ''}
 ${left && !(card && !i) ? `<h2 style="margin-top:26px">ถ้าโปะเพิ่มทุกเดือน</h2>${[500, 1000, 2000, 5000].map(x => `<div class="tx"><span class="grow"><span class="n" style="display:block">+${num(x)} ต่อเดือน</span><span class="xs mut">${debtMore(d, left, x)}</span></span></div>`).join('')}<label class="field"><span>ลองจำนวนอื่น (บาทต่อเดือน)</span><input class="input" inputmode="decimal" data-input="debt-x" value="${esc(V.dx || '')}" placeholder="เช่น 3000"></label><div id="debt-try" aria-live="polite">${debtTry()}</div>` : ''}
 <p class="xs mut" style="margin-top:16px">เป็นยอดประมาณ คิดแบบลดต้นลดดอกและดอกเบี้ยคงเดิมตลอด${d.kind === 'home' ? ' ดอกบ้านมักเปลี่ยนตามช่วงปี ถ้าเปลี่ยนให้มาแก้' : ''}${card ? ' ยอดเพิ่มเองเมื่อจดว่าจ่ายด้วยบัตร ถ้าไม่ได้จดให้มาแก้ยอด' : ' ก่อนโปะ ถามธนาคารว่าตัดเงินต้นทันทีและมีค่าธรรมเนียมไหม'}<br>${d.bill ? `ยอดคงเหลือลดเองเมื่อจ่ายบิล${n ? ` นับแล้ว ${n} ครั้ง` : ''} ` : ''}ยอดตั้งต้นใส่ไว้ ${shortDate(d.at)}</p>
@@ -821,7 +852,7 @@ ${left && !(card && !i) ? `<h2 style="margin-top:26px">ถ้าโปะเพ�
     const d = V.dd, card = d.kind === 'card', f = (k, l, ph) => `<label class="field"><span>${l}</span><input class="input" inputmode="decimal" data-input="dd-${k}" value="${esc(d[k])}" placeholder="${ph}"></label>`;
     return sub(d.id ? 'แก้หนี้สิน' : 'ใส่ยอดหนี้', `<div class="field"><span>ประเภท</span></div><div class="grid" style="margin-top:0">${Object.entries(DEBTS).map(([k, n]) => `<button class="chip" data-act="dd-kind" data-v="${k}" aria-pressed="${d.kind === k}">${n}</button>`).join('')}</div>
 <label class="field"><span>ชื่อ</span><input class="input" maxlength="60" data-input="dd-name" value="${esc(d.name)}" placeholder="เช่น ค่าบ้าน"></label>
-${f('full', card ? 'วงเงินบัตร' : 'ยอดกู้เต็มตอนเริ่ม', card ? 'เช่น 50000' : 'เช่น 300000')}${f('left', card ? 'ยอดที่ค้างอยู่ตอนนี้' : 'เงินต้นคงเหลือตอนนี้', 'เช่น 120000')}${f('rate', 'ดอกเบี้ยต่อปี (%)', card ? 'เช่น 16' : 'เช่น 6.5')}${f('pay', card ? 'จ่ายเดือนละ' : 'ผ่อนเดือนละ', 'เช่น 4000')}
+${f('full', card ? 'วงเงินบัตร' : 'ยอดกู้เต็มตอนเริ่ม', card ? 'เช่น 50000' : 'เช่น 300000')}${f('left', card ? 'ยอดค้างตอนนี้ (ไม่รวมของที่ผ่อน)' : 'เงินต้นคงเหลือตอนนี้', 'เช่น 120000')}${f('rate', 'ดอกเบี้ยต่อปี (%)', card ? 'เช่น 16' : 'เช่น 6.5')}${f('pay', card ? 'จ่ายเดือนละ' : 'ผ่อนเดือนละ', 'เช่น 4000')}
 ${card ? '' : ['start', 'end'].map((k, i) => `<label class="field"><span>${i ? 'วันสิ้นสุดสัญญา' : 'วันเริ่มสัญญา'}</span><input class="input" type="date" data-input="dd-${k}" value="${esc(d[k] || '')}"></label>`).join('')}
 <label class="field"><span>จ่ายผ่านบิลไหน</span><select class="input" data-input="dd-bill"><option value="">ไม่ผูกกับบิล</option>${S.fixed.map(x => `<option value="${esc(x.id)}" ${d.bill === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label><p class="sm mut" style="margin-top:6px">ผูกไว้ พอจ่ายบิล ยอดคงเหลือจะลดเอง</p>
 <button class="btn" style="margin-top:18px" data-act="debt-save">บันทึก</button>${d.id ? '<button class="btn warn" style="margin-top:10px" data-act="debt-del">ลบหนี้ก้อนนี้</button>' : ''}`, d.id ? 'debt' : 'debts');
@@ -1141,6 +1172,19 @@ const ACT = {
   'bp-slip': d => { V.sb = { ...V.sb, [d.id]: V.bp }; const s = S.slips.find(x => x.id === d.id); cameFrom.slips = 'fixed'; confirmSlips([s]); go('fixed'); },
   'bp-none': () => { const f = S.fixed.find(x => x.id === V.bp); V.page = 'fixed'; payByHand(f); },
   'card-add': () => openDraft({ type: 'จ่าย', bank: 'CARD' }),
+  'inst-new': () => { V.di = { id: '', name: '', pay: '', n: '', k: '', price: '' }; go('instEdit'); },
+  'inst-edit': d => { const x = insts().find(i => i.id === d.id); V.di = { id: x.id, name: x.name, pay: String(x.pay), n: String(x.n), k: String(instDone(x)), price: String(x.price || '') }; go('instEdit'); },
+  'inst-save': () => {
+    const d = V.di, pay = money(d.pay), n = +d.n, k = +(d.k || 0), price = money(d.price);
+    if (!d.name.trim()) return toast('ใส่ชื่อของที่ผ่อนก่อน');
+    if (!(pay > 0)) return toast('ใส่ค่างวดต่อเดือน');
+    if (!Number.isInteger(n) || n < 1 || n > 120) return toast('ใส่จำนวนงวดทั้งหมด 1 ถึง 120');
+    if (!Number.isInteger(k) || k < 0 || k > n) return toast('งวดที่จ่ายแล้วต้องไม่เกินงวดทั้งหมด');
+    if (Number.isNaN(price)) return toast('ใส่ราคาเป็นตัวเลข');
+    const old = insts().find(x => x.id === d.id), row = { id: d.id || uid('i'), name: d.name.trim(), pay, n, from: old && old.n === n && instDone(old) === k ? old.from : addMonth(nextCard(), -k), price: price || 0 };
+    commit({ op: 'plan', plan: { ...S.plan, inst: old ? insts().map(x => x.id === row.id ? row : x) : [...insts(), row] } }); go('inst'); toast('บันทึกแล้ว');
+  },
+  'inst-del': () => { const plan = S.plan; commit({ op: 'plan', plan: { ...plan, inst: insts().filter(x => x.id !== V.di.id) } }); go('inst'); toast('ลบแล้ว', [{ op: 'plan', plan }]); },
   'debt-open': d => { V.debt = d.id; V.dx = ''; go('debt'); },
   'debt-new': d => { const f = S.fixed.find(x => x.id === d.id); V.dd = { id: '', name: f?.name || '', kind: f ? debtKind(f.name) : 'loan', full: '', left: '', rate: '', pay: f ? String(f.amount) : '', bill: f?.id || '' }; go('debtEdit'); },
   'debt-edit': () => { const d = debts().find(x => x.id === V.debt), left = debtNow(d).left; V.dd = { ...d, full: String(d.full || ''), left: String(left), was: left, rate: String(d.rate), pay: String(d.pay) }; go('debtEdit'); },
@@ -1288,6 +1332,7 @@ document.addEventListener('input', e => {
   else if (k?.startsWith('fq-')) V.fq = { ...V.fq, [k.slice(3)]: v };
   else if (k?.startsWith('fx-')) V.fx[k.slice(3)] = v;
   else if (k?.startsWith('dd-')) V.dd[k.slice(3)] = v;
+  else if (k?.startsWith('di-')) V.di[k.slice(3)] = v;
   else if (k === 'debt-x') { V.dx = v; $('#debt-try').innerHTML = debtTry(); }
   else if (k === 'bk-bal') V.bk.bal = v;
   else if (k === 'pay-amt') V.payAmt = v;
