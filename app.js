@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.23';
+const VERSION = '1.24';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -144,11 +144,21 @@ const saved = id => round(S.tx.filter(t => t.type === 'เก็บ' && t.goal =
 const goalsSorted = () => S.goals.slice().sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
 
 // บิลเฉพาะเดือน เก็บเดือนไว้ในรหัส 'm2027-03-...' จึงใช้กับชีตเดิมได้โดยไม่ต้องเพิ่มคอลัมน์
-const onlyMonth = f => /^m(\d{4}-\d\d)-/.exec(f.id)?.[1] || '';
-const fixedId = m => m ? `m${m}-${uid('f')}` : uid('f');
-const fixedOf = m => fixedSorted().filter(f => !onlyMonth(f) || onlyMonth(f) === m);
-/** ตัวเลือก ทุกเดือน หรือเฉพาะเดือน (12 เดือนข้างหน้า) */
-const monthOpts = v => `<option value="">ทุกเดือน</option>${[...new Set([v, ...Array.from({ length: 12 }, (_, i) => addMonth(thisMonth(), i))].filter(Boolean))].sort().map(m => `<option value="${m}" ${m === v ? 'selected' : ''}>เฉพาะ ${monthName(m)}</option>`).join('')}`;
+// หลายเดือนคั่นด้วย + เช่น 'm2027-02+2027-05-...'
+const onlyMonth = f => /^m(\d{4}-\d\d(?:\+\d{4}-\d\d)*)-/.exec(f.id)?.[1] || '';
+// บิลทุกเดือนที่เริ่มเดือนหลัง รหัส 's2027-02-...' ค่าที่เลือกในช่องเดือน: '' ทุกเดือน, '2027-02' เฉพาะเดือน, '>2027-02' ตั้งแต่เดือนนั้น
+const startOf = f => /^s(\d{4}-\d\d)-/.exec(f.id)?.[1] || '';
+const whenOf = f => onlyMonth(f) || (startOf(f) && '>' + startOf(f));
+const fixedId = m => m ? `${m[0] === '>' ? 's' : 'm'}${m.replace('>', '')}-${uid('f')}` : uid('f');
+const fixedOf = m => fixedSorted().filter(f => onlyMonth(f) ? onlyMonth(f).split('+').includes(m) : startOf(f) <= m);
+const mShort = m => M[+m.slice(5) - 1] + (m.slice(0, 4) === thisMonth().slice(0, 4) ? '' : ` ${(+m.slice(0, 4) + 543) % 100}`);
+const whenText = v => !v ? 'ทุกเดือน' : v[0] === '>' ? `ทุกเดือน ตั้งแต่ ${monthName(v.slice(1))}` : v.includes('+') ? `เฉพาะ ${v.split('+').map(mShort).join(', ')}` : `เฉพาะ ${monthName(v)}`;
+/** เลือกเดือนที่ต้องจ่าย: ทุกเดือน ตั้งแต่เดือน หรือติ๊กหลายเดือน (12 เดือนข้างหน้า) */
+const monthPicker = (k, v) => {
+  const mode = !v ? 'all' : v[0] === '>' ? 'from' : 'pick', on = v.replace('>', '').split('+').filter(Boolean), chip = (act, val, l, p) => `<button class="chip" data-act="${act}" data-k="${k}" data-v="${val}" aria-pressed="${p}">${l}</button>`;
+  const ms = [...new Set([...on, ...Array.from({ length: 12 }, (_, i) => addMonth(thisMonth(), i))])].sort();
+  return `<div class="grid">${[['all', 'ทุกเดือน'], ['from', 'ตั้งแต่เดือน'], ['pick', 'เลือกเดือน']].map(([a, l]) => chip('mo-mode', a, l, a === mode)).join('')}</div>${mode === 'all' ? '' : `<p class="sm mut" style="margin-top:12px">${mode === 'from' ? 'เริ่มเดือนไหน แล้วจ่ายทุกเดือนต่อไป' : 'ติ๊กได้หลายเดือน'}</p><div class="grid" style="margin-top:8px">${ms.map(m => { const p = mode === 'from' ? m >= on[0] : on.includes(m); return chip('mo-tick', m, `${p && mode === 'pick' ? '✓ ' : ''}${mShort(m)}`, p); }).join('')}</div>`}`;
+};
 const fixedSorted = () => S.fixed.slice().sort((a, b) => (a.day || 99) - (b.day || 99) || (a.order ?? 99) - (b.order ?? 99));
 const plainName = x => String(x || '').toLowerCase().replace(/[\s.,()\-_/]/g, '');
 /** คะแนนว่ารายจ่าย t คือบิล f แค่ไหน: 4 ผูกไว้ตรง ๆ, 3 ชื่อตรง, 2 รู้จากประเภทบิล, 1 ชื่อคล้ายและยอดใกล้กัน, 0 ไม่ใช่ */
@@ -301,11 +311,12 @@ function billCard() {
 function aheadRounds() {
   const p = S.plan || {}, b = billCheck(), m = thisMonth();
   if (!(p.income > 0) || !p.day) return [];
-  const all = round(S.fixed.filter(f => !onlyMonth(f)).reduce((a, f) => a + f.amount, 0)), wait = b ? b.wait : !inMonth(m).some(isSalary) && p.skip !== m, first = wait ? m : addMonth(m, 1);
+  // บิลประจำของรอบ k ที่เริ่มแล้ว (บิลก่อนวันเงินเดือนเป็นของเดือนถัดไป)
+  const all = k => round(S.fixed.filter(f => !onlyMonth(f) && startOf(f) <= ((f.day || 15) <= p.day ? addMonth(k, 1) : k)).reduce((a, f) => a + f.amount, 0)), wait = b ? b.wait : !inMonth(m).some(isSalary) && p.skip !== m, first = wait ? m : addMonth(m, 1);
   let owe = b && b.free < 0 ? b.free : 0;
   return Array.from({ length: 6 }, (_, i) => {
-    const dueOn = f => { const o = onlyMonth(f); return `${o}-${p2(Math.min(f.day || 15, monthDays(o)))}`; };
-    const k = addMonth(first, i), from = payDate(k).slice(0, 10), to = payDate(addMonth(k, 1)).slice(0, 10), days = Math.round((Date.parse(to) - Date.parse(from)) / 864e5), extra = S.fixed.filter(f => onlyMonth(f) && dueOn(f) > from && dueOn(f) <= to && !(wait && i === 0 && onlyMonth(f) === k)), plus = round(extra.reduce((a, f) => a + f.amount, 0)), bills = b && wait && i === 0 ? round(b.round2 - plus) : all;
+    const dueOn = (f, o) => `${o}-${p2(Math.min(f.day || 15, monthDays(o)))}`;
+    const k = addMonth(first, i), from = payDate(k).slice(0, 10), to = payDate(addMonth(k, 1)).slice(0, 10), days = Math.round((Date.parse(to) - Date.parse(from)) / 864e5), extra = S.fixed.flatMap(f => onlyMonth(f).split('+').filter(o => o && dueOn(f, o) > from && dueOn(f, o) <= to && !(wait && i === 0 && o === k)).map(() => f)), plus = round(extra.reduce((a, f) => a + f.amount, 0)), bills = b && wait && i === 0 ? round(b.round2 - plus) : all(k);
     const pay = payFor(k), free = round(pay - bills - plus - (p.save || 0) + owe), r = { k, from, end: new Date(Date.parse(to) - 864e5).toISOString().slice(0, 10), days, pay, bills, extra, save: p.save || 0, owe, free, per: Math.max(0, Math.floor(free / days)) };
     owe = free < 0 ? free : 0;
     return r;
@@ -422,11 +433,11 @@ ${names.map(n => { const v = a[n] || 0, w = b[n] || 0, bu = budget[n], over = bu
     const m = thisMonth(), st = fixedStatus(m), p = S.plan || {}, pc = st.total ? Math.round((st.total - st.left) / st.total * 100) : 0, today = +now().slice(8, 10);
     return sub('รายจ่ายประจำเดือน', `${payCard()}${dupCard()}<div class="mut" style="margin-top:12px;font-size:15px">รวมเดือน${MF[+m.slice(5) - 1]}</div>${big(baht(st.total))}
 ${st.rows.length ? `<div class="meter" role="img" aria-label="จ่ายแล้ว ${pc}%"><i style="width:${pc}%"></i></div><div class="row between sm mut" style="margin-top:8px"><span>${MF[+m.slice(5) - 1]} จ่ายแล้ว ${st.paid} จาก ${st.rows.length}</span><span>${st.left ? `เหลือต้องจ่าย ${num(st.left)}` : 'จ่ายครบแล้ว'}</span></div>` : ''}
-<div style="margin-top:18px">${st.rows.map(({ f, hit }) => { const late = !hit && f.day && f.day < today, soon = !hit && f.day && f.day >= today && f.day - today <= 3; return `<div class="tx"><button class="grow" style="border:0;background:none;padding:0;text-align:left;min-height:46px" data-act="fixed-edit" data-id="${esc(f.id)}"><span class="n" style="display:block">${esc(f.name)}</span><span class="xs ${late || soon ? 'over' : 'mut'}">${hit ? `จ่ายแล้ว ${shortDate(hit.date)}` : f.day ? (late ? `เลยกำหนดวันที่ ${f.day}` : f.day === today ? 'ครบกำหนดวันนี้' : `${onlyMonth(f) ? 'วันที่' : 'ทุกวันที่'} ${f.day}`) : 'ไม่ได้กำหนดวัน'}${!hit && onlyMonth(f) ? ' · เฉพาะเดือนนี้' : ''}</span></button><span class="a">${num(hit ? hit.amount : f.amount)}</span>${hit ? `<button class="chip paid" style="width:76px;padding:4px;font-size:14px" data-act="edit" data-id="${esc(hit.id)}" aria-label="จ่ายแล้ว ดูรายการ">${svg('M5 12.5l4.5 4.5L19 7', 12, 3)}จ่ายแล้ว</button>` : `<button class="chip" style="width:76px;padding:4px;font-size:14px" data-act="fixed-pay" data-id="${esc(f.id)}">จ่ายแล้ว</button>`}</div>`; }).join('') || '<p class="empty" style="padding-bottom:12px">พิมพ์หัวข้อกับจำนวนเงินที่ต้องจ่ายทุกเดือน แล้วกดเพิ่ม</p>'}</div>
+<div style="margin-top:18px">${st.rows.map(({ f, hit }) => { const late = !hit && f.day && f.day < today, soon = !hit && f.day && f.day >= today && f.day - today <= 3; return `<div class="tx"><button class="grow" style="border:0;background:none;padding:0;text-align:left;min-height:46px" data-act="fixed-edit" data-id="${esc(f.id)}"><span class="n" style="display:block">${esc(f.name)}</span><span class="xs ${late || soon ? 'over' : 'mut'}">${hit ? `จ่ายแล้ว ${shortDate(hit.date)}` : f.day ? (late ? `เลยกำหนดวันที่ ${f.day}` : f.day === today ? 'ครบกำหนดวันนี้' : `${onlyMonth(f) ? 'วันที่' : 'ทุกวันที่'} ${f.day}`) : 'ไม่ได้กำหนดวัน'}${!hit && onlyMonth(f) ? ` · ${onlyMonth(f).includes('+') ? esc(whenText(onlyMonth(f))) : 'เฉพาะเดือนนี้'}` : ''}</span></button><span class="a">${num(hit ? hit.amount : f.amount)}</span>${hit ? `<button class="chip paid" style="width:76px;padding:4px;font-size:14px" data-act="edit" data-id="${esc(hit.id)}" aria-label="จ่ายแล้ว ดูรายการ">${svg('M5 12.5l4.5 4.5L19 7', 12, 3)}จ่ายแล้ว</button>` : `<button class="chip" style="width:76px;padding:4px;font-size:14px" data-act="fixed-pay" data-id="${esc(f.id)}">จ่ายแล้ว</button>`}</div>`; }).join('') || '<p class="empty" style="padding-bottom:12px">พิมพ์หัวข้อกับจำนวนเงินที่ต้องจ่ายทุกเดือน แล้วกดเพิ่ม</p>'}</div>
 <div class="row" style="gap:8px;margin-top:12px"><input class="input grow" id="fq-name" maxlength="60" data-input="fq-name" value="${esc(V.fq?.name || '')}" aria-label="หัวข้อรายจ่าย" placeholder="หัวข้อ เช่น ให้พ่อ" enterkeyhint="next"><input class="input" id="fq-amount" style="width:104px" inputmode="decimal" data-input="fq-amount" value="${esc(V.fq?.amount || '')}" aria-label="จำนวนเงิน" placeholder="3000"></div>
-<div class="row" style="gap:8px;margin-top:8px"><select class="input grow" style="min-width:0" data-input="fq-month" aria-label="จ่ายเดือนไหน">${monthOpts(V.fq?.month || '')}</select><button class="btn" style="width:104px;padding:8px" data-act="fixed-add">เพิ่ม</button></div>
+<div class="row" style="gap:8px;margin-top:8px"><button class="input grow row between" style="min-width:0;text-align:left;gap:8px" data-act="mo-open" aria-expanded="${!!V.fq?.open}" aria-label="จ่ายเดือนไหน"><span>${whenText(V.fq?.month || '')}</span>${svg(I.down, 18, 2)}</button><button class="btn" style="width:104px;padding:8px" data-act="fixed-add">เพิ่ม</button></div>${V.fq?.open ? monthPicker('fq', V.fq.month || '') : ''}
 <p class="xs mut" style="margin-top:8px">แตะที่รายการเพื่อใส่วันที่จ่าย หมวด หรือชื่อในสลิป</p>
-${(() => { const xs = S.fixed.filter(f => onlyMonth(f) > m).sort((a, b) => a.id.localeCompare(b.id)); return xs.length ? `<h2 style="margin-top:28px">เพิ่มเฉพาะเดือน</h2>${xs.map(f => `<button class="tx" data-act="fixed-edit" data-id="${esc(f.id)}"><span class="grow"><span class="n" style="display:block">${esc(f.name)}</span><span class="xs mut">${f.day ? `${f.day} ` : ''}${monthName(onlyMonth(f))}</span></span><span class="a">${num(f.amount)}</span></button>`).join('')}` : ''; })()}
+${(() => { const mo = f => onlyMonth(f).split('+').find(o => o > m) || (startOf(f) > m ? startOf(f) : ''), xs = S.fixed.filter(mo).sort((a, b) => mo(a).localeCompare(mo(b))); return xs.length ? `<h2 style="margin-top:28px">เดือนถัดไป</h2>${xs.map(f => `<button class="tx" data-act="fixed-edit" data-id="${esc(f.id)}"><span class="grow"><span class="n" style="display:block">${esc(f.name)}</span><span class="xs mut">${whenText(whenOf(f))}${f.day ? ` · วันที่ ${f.day}` : ''}</span></span><span class="a">${num(f.amount)}</span></button>`).join('')}` : ''; })()}
 <h2 style="margin-top:32px">คำนวณเงินใช้ต่อวัน</h2><div class="row" style="gap:8px;align-items:flex-start"><label class="field grow"><span>รายได้ต่อเดือน</span><input class="input" inputmode="decimal" data-input="plan-income" value="${p.income || ''}" placeholder="เช่น 30000"></label><label class="field grow"><span>อยากเก็บต่อเดือน</span><input class="input" inputmode="decimal" data-input="plan-save" value="${p.save || ''}" placeholder="0"></label></div>
 <div id="plan" aria-live="polite">${planResult()}</div>
 ${p.income ? aheadLink() + safeLink() : ''}<h2 style="margin-top:32px">เงินเดือนประจำ</h2>${p.income ? `<div class="row" style="gap:8px;align-items:flex-start"><label class="field grow"><span>เข้าทุกวันที่</span><select class="input" data-change="pay-day"><option value="">ไม่ได้กำหนด</option>${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${p.day === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label><label class="field grow"><span>เข้าธนาคาร</span><select class="input" data-change="pay-bank"><option value="">ไม่ระบุ</option>${accs().map(b => `<option value="${b}" ${p.bank === b ? 'selected' : ''}>${BANKS[b][1]}</option>`).join('')}</select></label></div><p class="xs mut" style="margin-top:8px">${p.day ? `ทุกวันที่ ${p.day} แอปจะถามว่าเงินเดือนเข้าเท่าไร แก้ยอดได้ทุกเดือน เดือนที่ไม่มีวันนั้นจะใช้วันสุดท้ายของเดือน` : 'เลือกวันที่ แล้วแอปจะถามยอดที่เข้าจริงทุกเดือน'}</p>` : '<p class="sm mut" style="margin-top:6px">ใส่รายได้ต่อเดือนด้านบนก่อน</p>'}`, backTo('fixed', 'summary'));
@@ -469,8 +480,8 @@ ${r.gap ? `<h2 style="margin-top:28px">เก็บเดือนละเท�
     const f = V.fx;
     return sub('แก้รายจ่ายประจำ', `<label class="field"><span>รายการ</span><input class="input" maxlength="60" value="${esc(f.name)}" data-input="fx-name" placeholder="เช่น ค่าไฟ"></label>
 <div class="row" style="gap:8px;align-items:flex-start"><label class="field grow"><span>ยอด (บาท)</span><input class="input" inputmode="decimal" value="${esc(f.amount)}" data-input="fx-amount" placeholder="เช่น 1800"></label><label class="field" style="width:130px"><span>จ่ายวันที่</span><select class="input" data-input="fx-day"><option value="">ไม่กำหนด</option>${Array.from({ length: 31 }, (_, i) => `<option ${+f.day === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label></div>
-<label class="field"><span>จ่ายเดือนไหน</span><select class="input" data-input="fx-month">${monthOpts(f.month)}</select></label>
-<div class="grid">${catsOf('จ่าย').map(c => `<button class="chip" data-act="fx-cat" data-v="${esc(c.name)}" aria-pressed="${f.cat === c.name}">${esc(c.name)}</button>`).join('')}</div>
+<div class="field"><span>จ่ายเดือนไหน</span></div>${monthPicker('fx', f.month)}
+<div class="field"><span>หมวด</span></div><div class="grid">${catsOf('จ่าย').map(c => `<button class="chip" data-act="fx-cat" data-v="${esc(c.name)}" aria-pressed="${f.cat === c.name}">${esc(c.name)}</button>`).join('')}</div>
 <label class="field"><span>ชื่อที่ขึ้นในสลิป (ไม่ใส่ก็ได้)</span><input class="input" maxlength="60" value="${esc(f.slip)}" data-input="fx-slip" placeholder="เช่น การไฟฟ้านครหลวง"></label><p class="sm mut" style="margin-top:6px">ใส่ไว้เพื่อให้ระบบติ๊กว่าจ่ายแล้วเองเมื่อสลิปเข้ามา</p>
 <button class="btn" style="margin-top:18px" data-act="fx-save">บันทึก</button><button class="btn warn" style="margin-top:10px" data-act="fx-del">ลบรายการนี้</button>`, 'fixed');
   },
@@ -653,15 +664,25 @@ const ACT = {
     if (!(a > 0)) { $('#fq-amount').focus(); return toast('ใส่จำนวนเงินเป็นตัวเลข'); }
     const cat = (/ค่าไฟ|ค่าน้ำ|เน็ต|โทรศัพท์|มือถือ/.test(name) && has('บิลค่าน้ำไฟ')) || (/ค่าเช่า|ผ่อนบ้าน|คอนโด/.test(name) && has('ที่พัก')) || has('อื่น ๆ') || catsOf('จ่าย')[0]?.name || '';
     commit({ op: 'fixed', row: { id: fixedId(V.fq?.month), name, amount: a, day: null, cat, slip: '', order: S.fixed.length + 1 } });
-    const fm = V.fq?.month; V.fq = fm ? { month: fm } : null; if (fm && fm !== thisMonth()) toast(`เพิ่มใน${monthName(fm)}แล้ว`);
+    const fm = V.fq?.month; V.fq = fm ? { month: fm } : null; if (fm && fm !== thisMonth()) toast(`เพิ่มแล้ว ${whenText(fm)}`);
     document.activeElement?.blur?.(); render(); $('#fq-name').focus({ preventScroll: true });
   },
-  'fixed-edit': d => { const f = S.fixed.find(x => x.id === d.id); V.fx = { ...f, month: onlyMonth(f), amount: String(f.amount || ''), day: f.day || '', slip: f.slip || '' }; go('fixedEdit'); },
+  'mo-open': () => { V.fq = { ...V.fq, open: !V.fq?.open }; render(); },
+  'mo-mode': d => {
+    const o = V[d.k] = V[d.k] || {}, v = o.month || '', first = v.replace('>', '').split('+')[0];
+    o.month = d.v === 'all' ? '' : d.v === 'from' ? (v[0] === '>' ? v : '>' + (first || addMonth(thisMonth(), 1))) : v && v[0] !== '>' ? v : first || thisMonth(); render();
+  },
+  'mo-tick': d => {
+    const o = V[d.k], v = o.month; if (v[0] === '>') { o.month = '>' + d.v; return render(); }
+    const on = v.split('+'), next = on.includes(d.v) ? on.filter(m => m !== d.v) : [...on, d.v].sort();
+    if (!next.length) return toast('ต้องเลือกอย่างน้อย 1 เดือน'); o.month = next.join('+'); render();
+  },
+  'fixed-edit': d => { const f = S.fixed.find(x => x.id === d.id); V.fx = { ...f, month: whenOf(f), amount: String(f.amount || ''), day: f.day || '', slip: f.slip || '' }; go('fixedEdit'); },
   'fx-cat': d => { V.fx.cat = d.v; document.querySelectorAll('[data-act=fx-cat]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === d.v)); },
   'fx-save': () => {
     const f = V.fx, a = money(f.amount);
     if (!f.name.trim()) return toast('ใส่ชื่อรายการก่อน'); if (!(a > 0)) return toast('ใส่ยอดเป็นตัวเลข');
-    const old = S.fixed.find(x => x.id === f.id), moved = old && onlyMonth(old) !== (f.month || '');
+    const old = S.fixed.find(x => x.id === f.id), moved = old && whenOf(old) !== (f.month || '');
     if (moved) { // เปลี่ยนเดือน = รหัสใหม่ ย้ายรายการที่จ่ายแล้วตามไปด้วย
       const id = fixedId(f.month); commit({ op: 'fixeddel', id: f.id }, ...S.tx.filter(t => t.note === 'bill:' + f.id).map(t => ({ op: 'tx', row: { ...t, note: 'bill:' + id } }))); f.id = id;
     }
