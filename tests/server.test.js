@@ -128,10 +128,11 @@ test('ใส่ชื่อบัญชีทีหลัง สลิปที�
 });
 
 test('ไม่เก็บสลิปก่อนปี 2570 และข้ามใบเก่าที่ค้างอยู่', () => {
-  const s = makeServer(), key = s.key();
-  assert.equal(s.post({ key, action: 'slip', text: C }).result, 'too_old');
+  const s = makeServer(), key = s.key(), D = C.replace(/31/, '28');
+  assert.ok(s.ctx.parseSlip(D, now).date < '2026-12-30');
+  assert.equal(s.post({ key, action: 'slip', text: D }).result, 'too_old');
   assert.equal(s.post({ key, action: 'slip', text: A }).result, 'added');
-  const g = s.sheets['สลิปรอตรวจ'].g, old = g[1].slice(); old[0] = 's-old'; old[8] = 'x'; old[9] = C; g.push(old);
+  const g = s.sheets['สลิปรอตรวจ'].g, old = g[1].slice(); old[0] = 's-old'; old[8] = 'x'; old[9] = D; g.push(old);
   s.props.PARSER = '2';
   assert.equal(s.post({ key, action: 'sync' }).state.slips.length, 1);
   assert.equal(g[2][10], 'ข้าม');

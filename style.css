@@ -119,3 +119,4 @@ nav .add { width: 54px; height: 54px; justify-self: center; border-radius: 18px;
 .a.est { color: var(--mut); font-weight: 500; }
 .ask { margin-top: 12px; padding: 12px; border: 1px solid var(--spend); border-radius: 14px; } .ask b { font-weight: 600; }
 .tick { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border: 2px solid var(--edge); border-radius: 8px; } [aria-checked=true] .tick { background: var(--main); border-color: var(--main); color: var(--on-main); }
+.icon:disabled { opacity: .3; } .later { opacity: .75; } .later .from { flex: none; width: 76px; text-align: center; font-size: 13px; color: var(--mut); }
