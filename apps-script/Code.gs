@@ -234,10 +234,12 @@ function planClean_(p) {
     var v = (p.safe || {})[k];
     if (v !== '' && v !== null && v !== undefined && isFinite(v) && Number(v) >= 0) (r.safe = r.safe || {})[k] = Number(v);
   });
+  if (Number(p.cut) >= 1 && Number(p.cut) <= 31) r.cut = Math.floor(Number(p.cut)); // วันตัดรอบบัตรเครดิต
   // หนี้สิน: full ยอดเต็ม/วงเงิน, left คงเหลือ ณ เวลา at, rate ดอกเบี้ยต่อปี, pay ผ่อนต่อเดือน, bill รหัสบิลที่ใช้จ่ายหนี้นี้
   if (Array.isArray(p.debts)) r.debts = p.debts.filter(function (d) { return d && /^[\w-]{1,60}$/.test(d.id) && isFinite(d.left) && /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(d.at); }).slice(0, 15).map(function (d) {
     var n = function (v) { return isFinite(v) && Number(v) > 0 ? Number(v) : 0; };
-    return { id: d.id, name: String(d.name || '').slice(0, 60), kind: /^(home|card|loan)$/.test(d.kind) ? d.kind : 'loan', full: n(d.full), left: n(d.left), at: d.at, rate: n(d.rate), pay: n(d.pay), bill: /^[\w+-]{1,300}$/.test(d.bill || '') ? d.bill : '' };
+    var day = function (v) { return /^\d{4}-\d\d-\d\d$/.test(v || '') ? v : ''; };
+    return { start: day(d.start), end: day(d.end), id: d.id, name: String(d.name || '').slice(0, 60), kind: /^(home|card|loan)$/.test(d.kind) ? d.kind : 'loan', full: n(d.full), left: n(d.left), at: d.at, rate: n(d.rate), pay: n(d.pay), bill: /^[\w+-]{1,300}$/.test(d.bill || '') ? d.bill : '' };
   });
   // เงินเดือนเฉพาะเดือนที่ต่างจากปกติ { '2027-02': 58000 }
   Object.keys(p.pays || {}).sort().slice(-24).forEach(function (k) {
