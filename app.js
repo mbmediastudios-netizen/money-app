@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.29';
+const VERSION = '1.30';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -459,12 +459,13 @@ function dupCard() {
   const t = doubled();
   return t ? `<section class="card due"><b style="font-weight:600">จดซ้ำหรือเปล่า</b><p class="sm" style="margin:4px 0 12px">${esc(t.name)} ${num(t.amount)} บาท มี 2 รายการใกล้กัน อันหลังเวลา ${t.date.slice(11)} น.</p><div class="row" style="gap:8px"><button class="btn grow" data-act="dup-del" data-id="${esc(t.id)}">ลบอันที่ซ้ำ</button><button class="btn line" style="width:110px" data-act="dup-ok" data-id="${esc(t.id)}">ไม่ซ้ำ</button></div></section>` : '';
 }
+const sureBill = g => g.s > 0 || g.f.amount >= 300;
 /** สลิปก่อนวันเริ่มข้อมูลที่น่าจะเป็นบิลของรอบนี้ ถามรวดเดียว on = ติ๊กไว้ให้ */
 function oldBills() {
-  if (!S.old?.length || get('oldDone', 0)) return [];
+  if (!S.old?.length) return [];
   const m = curRound(), [a, b] = roundOf(m), st = fixedStatus(m), taken = new Set(), pick = V.oldPick || {};
   return S.old.filter(s => s.date >= a && s.date < b && !S.tx.some(t => t.id === 't-' + s.id)).map(s => { const t = { id: 't-' + s.id, goal: '', src: 'จากสลิป', note: '', ...slipDraft(s) }; return { t, g: billGuess(t, st) }; })
-    .filter(x => x.g).sort((x, y) => y.g.sure - x.g.sure || y.g.s - x.g.s || x.g.d - y.g.d).filter(x => !taken.has(x.g.f.id) && taken.add(x.g.f.id)).map(x => ({ ...x, on: pick[x.t.id] ?? (x.g.s > 0 || x.g.f.amount >= 300) }));
+    .filter(x => x.g).sort((x, y) => y.g.sure - x.g.sure || y.g.s - x.g.s || x.g.d - y.g.d).filter(x => !taken.has(x.g.f.id) && taken.add(x.g.f.id)).map(x => ({ ...x, on: pick[x.t.id] ?? sureBill(x.g) })).filter(x => !get('oldNo', []).includes(x.t.id) && (sureBill(x.g) || !get('oldDone', 0))); // oldDone = กดไม่ใช้ก่อน 1.30
 }
 function oldCard() {
   const xs = oldBills(), n = xs.filter(x => x.on).length;
@@ -853,7 +854,7 @@ const ACT = {
   },
   sb: d => { V.sb = { ...V.sb, [d.id]: d.v }; render(); },
   'old-pick': d => { V.oldPick = { ...V.oldPick, [d.id]: !!d.v }; render(); },
-  'old-no': () => { set('oldDone', 1); render(); toast('จะไม่ถามอีก'); },
+  'old-no': () => { set('oldNo', [...get('oldNo', []), ...oldBills().map(x => x.t.id)].slice(-100)); render(); toast('จะไม่ถามอีก'); },
   'old-yes': () => {
     const ops = [], undo = [], xs = oldBills().filter(x => x.on);
     xs.forEach(({ t, g }) => { const x = tieOps(t, g.f, g.r, true); ops.push(...x.ops, { op: 'tx', row: { ...t, note: 'bill:' + g.f.id } }); undo.push({ op: 'txdel', id: t.id }, ...x.undo); });

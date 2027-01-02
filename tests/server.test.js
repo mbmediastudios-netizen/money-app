@@ -281,3 +281,11 @@ test('แลกสรุปกับแอปอื่น: ส่งเฉพา
   assert.equal('canadaGoalPct' in JSON.parse(files['hub_money-app.json']), false);
   assert.equal(s.post({ key: 'x', action: 'hub' }).error, 'bad_key');
 });
+
+test('สลิปจ่ายบิล ttb วันที่ 30 ธ.ค. เก็บไว้ให้เลือกเป็นบิล แต่ไม่ขึ้นหน้าตรวจ', () => {
+  const s = makeServer(), key = s.key(), slip = d => `จ่ายบิลสำเร็จ\n${d} ธ.ค. 69, 07:18 น.\n7,400.25\nค่าธรรมเนียม 0.00\nttb\nนาย สมชาย ใจดี\nXXX-X-XX111-1\nttb\nttb\nบัตรเครดิต ทีทีบี\n(0000)\nรายละเอียด\nหมายเลขบัตร\n4000-00XX-XXXX-0000\nรหัสอ้างอิง: 2612${d}071800000000`;
+  const go = text => s.post({ key, action: 'slip', text }).result;
+  assert.equal(go(slip('29')), 'too_old'); assert.equal(go(slip('30')), 'added_old'); assert.equal(go(slip('30')), 'duplicate');
+  const st = s.post({ key, action: 'sync' }).state;
+  assert.equal(st.slips.length, 0); assert.deepEqual(st.old.map(x => [x.to, x.amount, x.date]), [['บัตรเครดิต ทีทีบี', 7400.25, '2026-12-30 07:18']]);
+});

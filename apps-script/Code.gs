@@ -265,15 +265,17 @@ function addSlip_(text) {
   text = text.trim();
   if (!text) return { ok: true, result: 'empty' };
   var s = parseSlip(text, new Date());
-  if (s.date && s.date < START) return { ok: true, result: 'too_old' };
+  var old = !!s.date && s.date < START; // สลิปของรอบแรกเก็บไว้ให้เลือกเป็นบิล ไม่ขึ้นหน้าตรวจ
+  if (old && !(s.date >= BILL_FROM && s.amount)) return { ok: true, result: 'too_old' };
   var hash = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text.replace(/\s+/g, ''), Utilities.Charset.UTF_8)
     .map(function (b) { return ((b + 256) % 256).toString(16).replace(/^(.)$/, '0$1'); }).join('').slice(0, 24);
   s.id = 's-' + hash;
   var same = function (r) { return r.id === s.id || (s.ref && r.ref === s.ref); };
   if (read_('slip').some(same) || read_('tx').some(same)) return { ok: true, result: 'duplicate' };
   classify_(s);
-  s.at = now_(); s.text = text; s.status = WAIT;
+  s.at = now_(); s.text = text; s.status = old ? 'ข้าม' : WAIT;
   put_('slip', s, byId_(s.id));
+  if (old) return { ok: true, result: 'added_old' };
   // มีสลิปแล้ว แจ้งเตือนเงินเข้าของรายการเดียวกันไม่ต้องนับซ้ำ
   var twin = read_('slip').filter(function (r) { return isNotice_(r) && r.status !== 'ข้าม' && sameMoney_(s, r); })[0];
   if (twin) {
