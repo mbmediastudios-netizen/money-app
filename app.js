@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.27';
+const VERSION = '1.28';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -108,7 +108,11 @@ async function pull(quiet) {
   } else sync.error = errText(r);
   if (canDraw() && JSON.stringify(S) + sync.error + queue.length !== before) render();
   spin();
-  if (r.ok && (queue.length || sync.again)) pull(); else if (r.ok) hubSync();
+  if (r.ok && (queue.length || sync.again)) pull(); else if (r.ok) {
+    hubSync();
+    const g = S.goals.find(x => x.id === 'g-safe' && x.name === 'สำรองตกงาน'); // ชื่อเดิมก่อน 1.28
+    if (g) { commit({ op: 'goal', row: { ...g, name: 'สำรองโดน Layoff' } }); if (canDraw()) render(); }
+  }
 }
 /* อัปเดตเองระหว่างเปิดแอป: ถี่ช่วง 3 นาทีแรกเพราะสลิปทยอยเข้าตอนชาร์จ */
 let swReg = null, hasNew = false, asked = false, checkedAt = 0;
@@ -385,7 +389,7 @@ function aheadRounds() {
     return r;
   });
 }
-/* แผนสำรองตกงาน: ประกันสังคมกรณีถูกเลิกจ้าง 60% ของค่าจ้าง เพดาน 17,500 ไม่เกิน 180 วัน (ใช้ถึงปี 2571) */
+/* แผนสำรองโดน Layoff: ประกันสังคมกรณีถูกเลิกจ้าง 60% ของค่าจ้าง เพดาน 17,500 ไม่เกิน 180 วัน (ใช้ถึงปี 2571) */
 const SSO = { rate: .6, cap: 17500, months: 6 };
 const TENURE = [[0, 'ไม่นับค่าชดเชย'], [30, '120 วัน – ไม่ถึง 1 ปี'], [90, '1 – ไม่ถึง 3 ปี'], [180, '3 – ไม่ถึง 6 ปี'], [240, '6 – ไม่ถึง 10 ปี'], [300, '10 – ไม่ถึง 20 ปี'], [400, '20 ปีขึ้นไป']];
 function safePlan() {
@@ -436,7 +440,7 @@ async function hubSync() {
   hubSync.busy = false;
 }
 const canadaLink = () => `<button class="set" style="border-bottom:1px solid var(--line)" data-go="canada"><span class="grow">เงินไปแคนาดา<small>คำนวณเป้า แยกจากเงินครอบครัวและเงินสำรอง</small></span>${svg(I.next, 18, 2)}</button>`;
-const safeLink = () => `<button class="set" style="border-bottom:1px solid var(--line)" data-go="safe"><span class="grow">แผนสำรองตกงาน<small>ต้องมีเท่าไร และเก็บเดือนละเท่าไรถึงพอ</small></span>${svg(I.next, 18, 2)}</button>`;
+const safeLink = () => `<button class="set" style="border-bottom:1px solid var(--line)" data-go="safe"><span class="grow">แผนสำรองโดน Layoff<small>ต้องมีเท่าไร และเก็บเดือนละเท่าไรถึงพอ</small></span>${svg(I.next, 18, 2)}</button>`;
 const aheadLink = () => `<button class="set" style="border-bottom:1px solid var(--line);margin-top:12px" data-go="ahead"><span class="grow">วางแผน 12 เดือน<small>ใส่เงินเดือนแต่ละเดือน ดูว่าเหลือใช้เท่าไร</small></span>${svg(I.next, 18, 2)}</button>`;
 const dueText = n => n < 0 ? `เลยกำหนด ${-n} วัน` : n === 0 ? 'ครบกำหนดวันนี้' : n === 1 ? 'พรุ่งนี้' : `อีก ${n} วัน`;
 function payCard() {
@@ -584,15 +588,15 @@ ${a ? `<h2 style="margin:26px 0 8px">หลังตั้งยอด</h2>${tx.
     const inp = (k, l, v, ph) => `<label class="field grow"><span>${l}</span><input class="input" inputmode="decimal" data-change="ca-${k}" value="${v ? esc(num(v)) : ''}" placeholder="${ph}"></label>`;
     return sub('เงินไปแคนาดา', `<div class="field"><span>จะไปทางไหน</span></div><div class="grid">${Object.entries(CANADA).map(([k, x]) => `<button class="chip" data-act="ca-route" data-v="${k}" aria-pressed="${c.route === k}">${x.name}</button>`).join('')}</div>
 ${w ? `<p class="sm mut" style="margin-top:8px">${w.note}</p>${w.need ? `<label class="field"><span>จำนวนคน</span><select class="input" data-change="ca-n"><option value="0">เลือกจำนวนคน</option>${w.need.map((_, i) => `<option value="${i + 1}" ${c.n === i + 1 ? 'selected' : ''}>${i + 1} คน</option>`).join('')}</select></label>` : ''}<div class="row" style="gap:8px;align-items:flex-start">${w.need ? inp('rate', '1 ดอลลาร์ = กี่บาท', c.rate, '24') : ''}${inp('extra', c.route === 'study' ? 'ค่าเรียน ตั๋ว อื่น ๆ (บาท)' : 'ตั๋ว ค่าธรรมเนียม อื่น ๆ (บาท)', c.extra, 'เช่น 200,000')}</div>` : '<p class="sm mut" style="margin-top:10px">เลือกก่อน แล้วแอปจะบอกเงินที่ต้องมี ถ้ายังไม่แน่ใจ ลองกดเทียบกันได้</p>'}
-${r.ready ? `<section class="card"><div class="row between"><b style="font-weight:600">เป้าที่ต้องมี</b><b style="font-size:20px;font-weight:600">${num(r.target)}</b></div><div class="sm mut">${r.cad ? line(`เงินขั้นต่ำ ${num(r.cad)} ดอลลาร์`, num(r.base)) : ''}${c.extra ? line('ค่าใช้จ่ายอื่น', num(c.extra)) : ''}${g ? line('เก็บได้แล้ว', num(r.have)) : ''}</div>${!g || g.target !== r.target ? `<button class="btn ${g ? 'line' : ''}" style="margin-top:14px" data-act="ca-goal">${g ? `เปลี่ยนเป้าจาก ${num(g.target)}` : 'สร้างเป้าเงินเก็บนี้'}</button>` : '<p class="in sm" style="margin-top:10px;font-weight:600">ตั้งเป็นเป้าเงินเก็บแล้ว</p>'}</section>${S.plan?.income ? savePlans(r.gap, r.spare, r.save) : ''}${S.goals.some(x => x.id === 'g-safe') ? '<p class="sm" style="margin-top:12px">มีเป้าสำรองตกงานอยู่ด้วย เงินที่เก็บต่อเดือนต้องแบ่งกัน</p>' : ''}` : ''}
+${r.ready ? `<section class="card"><div class="row between"><b style="font-weight:600">เป้าที่ต้องมี</b><b style="font-size:20px;font-weight:600">${num(r.target)}</b></div><div class="sm mut">${r.cad ? line(`เงินขั้นต่ำ ${num(r.cad)} ดอลลาร์`, num(r.base)) : ''}${c.extra ? line('ค่าใช้จ่ายอื่น', num(c.extra)) : ''}${g ? line('เก็บได้แล้ว', num(r.have)) : ''}</div>${!g || g.target !== r.target ? `<button class="btn ${g ? 'line' : ''}" style="margin-top:14px" data-act="ca-goal">${g ? `เปลี่ยนเป้าจาก ${num(g.target)}` : 'สร้างเป้าเงินเก็บนี้'}</button>` : '<p class="in sm" style="margin-top:10px;font-weight:600">ตั้งเป็นเป้าเงินเก็บแล้ว</p>'}</section>${S.plan?.income ? savePlans(r.gap, r.spare, r.save) : ''}${S.goals.some(x => x.id === 'g-safe') ? '<p class="sm" style="margin-top:12px">มีเป้าสำรองโดน Layoff อยู่ด้วย เงินที่เก็บต่อเดือนต้องแบ่งกัน</p>' : ''}` : ''}
 ${w?.need ? '<p class="xs mut" style="margin-top:16px">ยอดขั้นต่ำจากเว็บรัฐบาลแคนาดา ตรวจเมื่อ 2 ม.ค. 2570 ปรับทุกปี ค่าเงินเปลี่ยนทุกวัน ตรวจยอดล่าสุดก่อนยื่นจริง</p>' : ''}`, backTo('canada', 'savings'));
   },
   safe() {
-    if (!S.plan?.income) return sub('แผนสำรองตกงาน', '<p style="margin-top:12px">ใส่รายได้ต่อเดือนกับบิลประจำก่อน</p><button class="btn" style="margin-top:16px" data-go="fixed">ไปใส่ข้อมูล</button>', backTo('safe', 'home'));
+    if (!S.plan?.income) return sub('แผนสำรองโดน Layoff', '<p style="margin-top:12px">ใส่รายได้ต่อเดือนกับบิลประจำก่อน</p><button class="btn" style="margin-top:16px" data-go="fixed">ไปใส่ข้อมูล</button>', backTo('safe', 'home'));
     const r = safePlan(), g = S.goals.find(x => x.id === 'g-safe'), line = (l, v, c = '') => `<div class="row between ${c}" style="margin-top:8px"><span>${l}</span><span>${v}</span></div>`;
     const sel = (k, l, opts, v) => `<label class="field"><span>${l}</span><select class="input" data-change="safe-${k}">${opts.map(([a, b]) => `<option value="${a}" ${+a === +v ? 'selected' : ''}>${b}</option>`).join('')}</select></label>`;
     const inp = (k, l, v) => `<label class="field grow"><span>${l}</span><input class="input" inputmode="decimal" data-change="safe-${k}" value="${esc(num(v))}"></label>`;
-    return sub('แผนสำรองตกงาน', `<div class="mut" style="margin-top:12px;font-size:15px">ถ้าตกงานวันนี้ อยู่ได้ราว</div><div class="big ${r.last < 3 ? 'over' : ''}">${r.last >= 60 ? '60+' : r.last} เดือน</div>
+    return sub('แผนสำรองโดน Layoff', `<div class="mut" style="margin-top:12px;font-size:15px">ถ้าโดน Layoff วันนี้ อยู่ได้ราว</div><div class="big ${r.last < 3 ? 'over' : ''}">${r.last >= 60 ? '60+' : r.last} เดือน</div>
 <section class="card"><div class="row between"><b style="font-weight:600">ต้องมีสำรอง</b><b style="font-size:20px;font-weight:600">${num(r.target)}</b></div><div class="sm mut">${line(`ใช้เดือนละ ${num(r.need)} × ${r.n} เดือน`, num(r.need * r.n))}${r.lump ? line('หักค่าชดเชยจากนายจ้าง', '−' + num(r.lump)) : ''}${r.sso ? line(`หักประกันสังคม ${Math.min(r.n, SSO.months)} เดือน`, '−' + num(r.sso * Math.min(r.n, SSO.months))) : ''}${r.have ? line('เก็บได้แล้ว', num(r.have)) : ''}</div>
 ${r.gap ? '' : '<p class="in" style="margin-top:10px;font-weight:600">เงินสำรองถึงเป้าแล้ว</p>'}${r.target && (!g || g.target !== r.target) ? `<button class="btn ${g ? 'line' : ''}" style="margin-top:14px" data-act="safe-goal">${g ? 'อัปเดตเป้าเงินเก็บ' : 'สร้างเป้าเงินเก็บนี้'}</button>` : ''}</section>
 ${savePlans(r.gap, r.spare, r.save)}
@@ -878,7 +882,7 @@ const ACT = {
   'pay-skip': d => { const old = { ...S.plan }; commit({ op: 'plan', plan: { ...old, skip: d.v } }); render(); toast('ข้ามเงินเดือนเดือนนี้แล้ว', [{ op: 'plan', plan: old }]); },
   'ca-route': d => { set('canada', { ...get('canada', {}), route: d.v }); render(); },
   'ca-goal': () => { const r = canadaPlan(); commit({ op: 'goal', row: { id: 'g-canada', name: r.g?.name || 'ไปแคนาดา', target: r.target, order: r.g?.order || S.goals.length + 1 } }); render(); toast(r.g ? 'เปลี่ยนเป้าแล้ว' : 'สร้างเป้าแล้ว ดูได้ที่หน้าเงินเก็บ'); },
-  'safe-goal': () => { const g = S.goals.find(x => x.id === 'g-safe'), r = safePlan(); commit({ op: 'goal', row: { id: 'g-safe', name: g?.name || 'สำรองตกงาน', target: r.target, order: g?.order || S.goals.length + 1 } }); render(); toast(g ? 'อัปเดตเป้าแล้ว' : 'สร้างเป้าแล้ว ดูได้ที่หน้าเงินเก็บ'); },
+  'safe-goal': () => { const g = S.goals.find(x => x.id === 'g-safe'), r = safePlan(); commit({ op: 'goal', row: { id: 'g-safe', name: g?.name || 'สำรองโดน Layoff', target: r.target, order: g?.order || S.goals.length + 1 } }); render(); toast(g ? 'อัปเดตเป้าแล้ว' : 'สร้างเป้าแล้ว ดูได้ที่หน้าเงินเก็บ'); },
   'dup-del': d => { const t = S.tx.find(x => x.id === d.id); commit({ op: 'txdel', id: t.id }); render(); toast('ลบอันที่ซ้ำแล้ว', [{ op: 'tx', row: t }]); },
   'dup-ok': d => { set('notdup', [...get('notdup', []), d.id].slice(-200)); render(); },
   theme: d => { set('theme', d.v); theme(); render(); },
