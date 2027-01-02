@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.8';
+const VERSION = '1.9';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -195,10 +195,11 @@ const monthPick = () => `<label class="month">${monthName(V.month)}${svg(I.down,
 const big = s => `<div class="big ${s.length > 13 ? 's' : s.length > 9 ? 'm' : ''}">${s}</div>`;
 const amt = t => t.type === 'รับ' ? '+' + num(t.amount) : t.type === 'จ่าย' ? '−' + num(t.amount) : (t.amount < 0 ? '−' : '') + num(t.amount);
 // ป้ายธนาคาร วาดจากสีกับชื่อย่อ ไม่มีไฟล์รูป
-const BANKS = { KBANK: ['#12802B', 'กสิกรไทย'], SCB: ['#4E2E7F', 'ไทยพาณิชย์'], BBL: ['#1E4598', 'กรุงเทพ'], KTB: ['#0A6F9E', 'กรุงไทย'], BAY: ['#FEC43B', 'กรุงศรี', '#3B2F2F'], TTB: ['#0A3D91', 'ทีทีบี'], GSB: ['#C2177A', 'ออมสิน'], BAAC: ['#3F6B1E', 'ธ.ก.ส.'], GHB: ['#B04A00', 'ธอส.'], UOB: ['#0B3979', 'ยูโอบี'], CIMB: ['#9E1B1E', 'ซีไอเอ็มบี'], KKP: ['#5A4B81', 'เกียรตินาคินภัทร'], LHB: ['#5B6670', 'แลนด์ แอนด์ เฮ้าส์'], TISCO: ['#1F4E8C', 'ทิสโก้'], PROMPTPAY: ['#113566', '', '#fff', 'พร้อมเพย์'], SEVEN: ['#B23A0E', '', '#fff', '7-11'] };
+const BANKS = { KBANK: ['#12802B', 'กสิกรไทย'], SCB: ['#4E2E7F', 'ไทยพาณิชย์'], BBL: ['#1E4598', 'กรุงเทพ'], KTB: ['#0A6F9E', 'กรุงไทย'], BAY: ['#FEC43B', 'กรุงศรี', '#3B2F2F'], TTB: ['#0A3D91', 'ทีทีบี'], GSB: ['#C2177A', 'ออมสิน'], BAAC: ['#3F6B1E', 'ธ.ก.ส.'], GHB: ['#B04A00', 'ธอส.'], UOB: ['#0B3979', 'ยูโอบี'], CIMB: ['#9E1B1E', 'ซีไอเอ็มบี'], KKP: ['#5A4B81', 'เกียรตินาคินภัทร'], LHB: ['#5B6670', 'แลนด์ แอนด์ เฮ้าส์'], TISCO: ['#1F4E8C', 'ทิสโก้'], PROMPTPAY: ['#113566', '', '#fff', 'พร้อมเพย์'], SEVEN: ['#B23A0E', '', '#fff', '7-11', 1], CJ: ['#0B6660', '', '#fff', 'CJ', 1] };
+const SHOP_ICON = svg('M4 10v10h16V10M3 10l2-6h14l2 6zM10 20v-5h4v5', 12, 2.4); // รูปร้านค้าทั่วไป ไม่ใช่โลโก้ร้านใด
 // ร้านที่มีป้ายของตัวเอง ดูจากชื่อร้าน ใช้เมื่อสลิปไม่บอกธนาคารผู้รับ
-const SHOPS = [[/(^|\D)7-11(\D|$)|7-?eleven|เซเว่น|counter service/i, 'SEVEN']];
-const bankOne = b => BANKS[b] ? `<span class="bank" role="img" aria-label="${BANKS[b][3] || 'ธนาคาร' + BANKS[b][1]}" style="background:${BANKS[b][0]};color:${BANKS[b][2] || '#fff'}">${BANKS[b][3] || b}</span>` : '';
+const SHOPS = [[/(^|\D)7-11(\D|$)|7-?eleven|เซเว่น|counter service/i, 'SEVEN'], [/ซี\.?\s?เจ\.?\s?(เอ็กซ์เพรส|มอร์)|\bcj\b/i, 'CJ']];
+const bankOne = b => BANKS[b] ? `<span class="bank" role="img" aria-label="${BANKS[b][3] || 'ธนาคาร' + BANKS[b][1]}" style="background:${BANKS[b][0]};color:${BANKS[b][2] || '#fff'}">${BANKS[b][4] ? SHOP_ICON : ''}${BANKS[b][3] || b}</span>` : '';
 const bankTag = (v, type, name) => { // v = 'ผู้โอน>ผู้รับ'
   let [x, y] = String(v || '').split('>');
   if (!y && type === 'จ่าย') y = SHOPS.find(s => s[0].test(name || ''))?.[1];
