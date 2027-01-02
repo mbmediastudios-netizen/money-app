@@ -152,6 +152,10 @@ test('ซ่อนรายการจากสลิปก่อนปี 2570
   assert.deepEqual(s.post({ key, action: 'sync' }).state.tx.map(x => x.id), ['b', 'c']);
   // แอปส่งคำสั่งเดิมซ้ำหลังเน็ตช้า ต้องไม่เด้งกลับมา
   assert.deepEqual(s.post({ key, action: 'sync', ops: [tx('a', 'จากสลิป', '2026-12-30 10:00')] }).state.tx.map(x => x.id), ['b', 'c']);
+  // บิลของรอบแรกใช้สลิปตั้งแต่ 30 ธ.ค. ได้ แต่ก่อนนั้นและรายจ่ายอื่นไม่ได้
+  const bill = (id, d, note) => { const o = tx(id, 'จากสลิป', d); o.row.note = note; return o; };
+  assert.deepEqual(s.post({ key, action: 'sync', ops: [bill('a', '2026-12-30 10:00', 'bill:f1'), bill('d', '2026-12-29 10:00', 'bill:f1'), bill('e', '2026-12-30 10:00', 'bill:-')] }).state.tx.map(x => x.id), ['a', 'b', 'c']);
+  s.props.PARSER = 'เก่า'; assert.deepEqual(s.post({ key, action: 'sync' }).state.tx.map(x => x.id), ['a', 'b', 'c']);
 });
 
 test('รายจ่ายประจำ: สร้างแท็บเอง เพิ่ม ลบ และจำแผน', () => {

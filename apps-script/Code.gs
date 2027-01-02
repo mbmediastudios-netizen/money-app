@@ -21,6 +21,7 @@ var LATER = { bank: 1 }; // คอลัมน์ที่เพิ่มที�
 var WAIT = 'รอตรวจ';
 var TZ = 'Asia/Bangkok';
 var START = '2027-01-01'; // ไม่เก็บสลิปก่อนวันนี้ (1 ม.ค. 2570)
+var BILL_FROM = '2026-12-30'; // ยกเว้นบิลประจำ: รอบแรกเริ่มวันเงินเดือนเดือนธันวาคม
 var PARSER = '9'; // เพิ่มเลขเมื่อปรับตัวอ่านสลิป แล้วสลิปที่รอตรวจจะถูกอ่านใหม่เอง
 
 /* ---------- ตั้งค่าครั้งแรก ---------- */
@@ -184,7 +185,7 @@ function now_() {
 }
 
 /** รายการจากสลิปก่อนวันเริ่ม ต้องซ่อนไว้แม้แอปจะส่งซ้ำมาอีก */
-function tooOld_(t) { return t.src === 'จากสลิป' && !!t.date && t.date < START; }
+function tooOld_(t) { return t.src === 'จากสลิป' && !!t.date && t.date < START && !(t.date >= BILL_FROM && /^bill:[^-]/.test(t.note || '')); }
 
 function byId_(id) { return function (r) { return r.id === id; }; }
 
@@ -249,6 +250,8 @@ function state_() {
     cats: clean(read_('cat').filter(function (r) { return r.name; }), []),
     fixed: clean(read_('fixed').filter(function (r) { return r.id && !r.closed; }), ['closed']),
     hub: typeof Drive === 'undefined' ? 0 : 1, // แลกสรุปกับแอปอื่นได้ไหม
+    // สลิปก่อนวันเริ่มที่อาจเป็นบิลของรอบแรก ให้แอปถามก่อนใช้
+    old: read_('slip').filter(function (r) { return r.id && r.type === 'จ่าย' && r.amount > 0 && r.date >= BILL_FROM && r.date < START; }).map(function (r) { return { id: r.id, date: r.date, type: r.type, amount: r.amount, from: r.from, to: r.to, cat: r.cat, ref: r.ref, bank: r.bank }; }),
     planV: 2, // บอกแอปว่าเก็บเงินเดือนรายเดือนได้
     bank: JSON.parse(PropertiesService.getScriptProperties().getProperty('BANK') || 'null'), // null = ยังไม่เคยตั้ง
     plan: JSON.parse(PropertiesService.getScriptProperties().getProperty('PLAN') || '{}'),
