@@ -1,7 +1,7 @@
 'use strict';
 /* ข้อมูลเงินอยู่ใน Google Sheet ของเจ้าของ ไฟล์นี้ไม่มีข้อมูลส่วนตัวหรือรหัสใด ๆ */
 
-const VERSION = '1.44';
+const VERSION = '1.45';
 /* ---------- เก็บในเครื่อง ---------- */
 const P = 'money.';
 const get = (k, d) => { try { const v = localStorage.getItem(P + k); return v === null ? d : JSON.parse(v); } catch { return d; } };
@@ -394,7 +394,9 @@ const debtKind = name => /บัตร|card/i.test(name) ? 'card' : /บ้า�
 const debtBills = () => S.fixed.filter(f => /บ้าน|คอนโด|กู้|บัตรเครดิต|สินเชื่อ|ผ่อน|หนี้/.test(f.name) && !/เน็ต|ไฟ|น้ำ|เช่า|ประกัน|ส่วนกลาง/.test(f.name) && !debts().some(d => d.bill === f.id));
 /** ยอดคงเหลือวันนี้ = ยอดที่ใส่ไว้ + ดอกเบี้ยรายวัน − บิลที่จ่ายหลังจากนั้น */
 function debtNow(d) {
-  let left = d.left, at = d.at, seen = new Set(), pays = [];
+  // บัตร: ยอดที่ใส่คือยอดเรียกเก็บทั้งใบ มีค่างวดของที่ผ่อนรวมอยู่ หักออกเพราะนับแยกในของที่ผ่อนแล้ว
+  const inBill = () => { const m = roundOn(d.at); return instPay(fixedStatus(m).rows.some(r => isCardBill(r.f) && r.hits.some(t => t.date <= d.at)) ? addMonth(m, 1) : m); };
+  let left = d.kind === 'card' && insts().length ? Math.max(0, round(d.left - inBill())) : d.left, at = d.at, seen = new Set(), pays = [];
   if (d.bill) for (let m = roundOn(d.at), n = 0; m <= curRound() && n < 120; m = addMonth(m, 1), n++) fixedStatus(m).rows.filter(r => r.f.id === d.bill).forEach(r => r.hits.forEach(t => { if (t.date > d.at && !seen.has(t.id)) { seen.add(t.id); pays.push(t); } }));
   const cut = new Set(), paid = t => { const m = roundOn(t.date); if (d.kind !== 'card' || cut.has(m)) return t.amount; cut.add(m); return Math.max(0, round(t.amount - instPay(m))); }; // บิลบัตรมีค่างวดรวมอยู่
   const plus = d.kind === 'card' ? S.tx.filter(t => onCard(t) && t.date > d.at) : []; // รูดเพิ่มหลังใส่ยอด
@@ -852,7 +854,7 @@ ${left && !(card && !i) ? `<h2 style="margin-top:26px">ถ้าโปะเพ�
     const d = V.dd, card = d.kind === 'card', f = (k, l, ph) => `<label class="field"><span>${l}</span><input class="input" inputmode="decimal" data-input="dd-${k}" value="${esc(d[k])}" placeholder="${ph}"></label>`;
     return sub(d.id ? 'แก้หนี้สิน' : 'ใส่ยอดหนี้', `<div class="field"><span>ประเภท</span></div><div class="grid" style="margin-top:0">${Object.entries(DEBTS).map(([k, n]) => `<button class="chip" data-act="dd-kind" data-v="${k}" aria-pressed="${d.kind === k}">${n}</button>`).join('')}</div>
 <label class="field"><span>ชื่อ</span><input class="input" maxlength="60" data-input="dd-name" value="${esc(d.name)}" placeholder="เช่น ค่าบ้าน"></label>
-${f('full', card ? 'วงเงินบัตร' : 'ยอดกู้เต็มตอนเริ่ม', card ? 'เช่น 50000' : 'เช่น 300000')}${f('left', card ? 'ยอดค้างตอนนี้ (ไม่รวมของที่ผ่อน)' : 'เงินต้นคงเหลือตอนนี้', 'เช่น 120000')}${f('rate', 'ดอกเบี้ยต่อปี (%)', card ? 'เช่น 16' : 'เช่น 6.5')}${f('pay', card ? 'จ่ายเดือนละ' : 'ผ่อนเดือนละ', 'เช่น 4000')}
+${f('full', card ? 'วงเงินบัตร' : 'ยอดกู้เต็มตอนเริ่ม', card ? 'เช่น 50000' : 'เช่น 300000')}${f('left', card ? 'ยอดเรียกเก็บในใบแจ้งหนี้ (จ่ายหมดแล้วใส่ 0)' : 'เงินต้นคงเหลือตอนนี้', 'เช่น 120000')}${f('rate', 'ดอกเบี้ยต่อปี (%)', card ? 'เช่น 16' : 'เช่น 6.5')}${f('pay', card ? 'จ่ายเดือนละ' : 'ผ่อนเดือนละ', 'เช่น 4000')}
 ${card ? '' : ['start', 'end'].map((k, i) => `<label class="field"><span>${i ? 'วันสิ้นสุดสัญญา' : 'วันเริ่มสัญญา'}</span><input class="input" type="date" data-input="dd-${k}" value="${esc(d[k] || '')}"></label>`).join('')}
 <label class="field"><span>จ่ายผ่านบิลไหน</span><select class="input" data-input="dd-bill"><option value="">ไม่ผูกกับบิล</option>${S.fixed.map(x => `<option value="${esc(x.id)}" ${d.bill === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label><p class="sm mut" style="margin-top:6px">ผูกไว้ พอจ่ายบิล ยอดคงเหลือจะลดเอง</p>
 <button class="btn" style="margin-top:18px" data-act="debt-save">บันทึก</button>${d.id ? '<button class="btn warn" style="margin-top:10px" data-act="debt-del">ลบหนี้ก้อนนี้</button>' : ''}`, d.id ? 'debt' : 'debts');
@@ -1187,7 +1189,7 @@ const ACT = {
   'inst-del': () => { const plan = S.plan; commit({ op: 'plan', plan: { ...plan, inst: insts().filter(x => x.id !== V.di.id) } }); go('inst'); toast('ลบแล้ว', [{ op: 'plan', plan }]); },
   'debt-open': d => { V.debt = d.id; V.dx = ''; go('debt'); },
   'debt-new': d => { const f = S.fixed.find(x => x.id === d.id); V.dd = { id: '', name: f?.name || '', kind: f ? debtKind(f.name) : 'loan', full: '', left: '', rate: '', pay: f ? String(f.amount) : '', bill: f?.id || '' }; go('debtEdit'); },
-  'debt-edit': () => { const d = debts().find(x => x.id === V.debt), left = debtNow(d).left; V.dd = { ...d, full: String(d.full || ''), left: String(left), was: left, rate: String(d.rate), pay: String(d.pay) }; go('debtEdit'); },
+  'debt-edit': () => { const d = debts().find(x => x.id === V.debt), left = round(debtNow(d).left + (d.kind === 'card' ? instPay(nextCard()) : 0)); V.dd = { ...d, full: String(d.full || ''), left: String(left), was: left, rate: String(d.rate), pay: String(d.pay) }; go('debtEdit'); },
   'dd-kind': d => { V.dd.kind = d.v; render(); },
   'debt-save': () => {
     const d = V.dd, n = k => money(d[k]), rate = String(d.rate).replace('%', '').trim(), old = debts().find(x => x.id === d.id), left = n('left'), full = n('full');
